@@ -248,6 +248,12 @@ input,textarea{font:inherit;color:inherit}
   margin:8px 0 0;padding:10px 12px;border-radius:12px;background:var(--cream-2);
   font-size:13px;color:var(--ink-soft);white-space:pre-wrap;word-break:break-word;
 }
+.entry-summary{
+  margin:0 0 10px;padding:9px 12px;border-radius:14px;background:var(--peach-soft);
+  font-size:13.5px;font-weight:700;color:var(--ink-soft);line-height:1.5;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.entry-summary .summary-spark{margin-right:5px}
 .entry-photos{display:grid;gap:6px;margin-bottom:12px;border-radius:16px;overflow:hidden}
 .entry-photos.p1{grid-template-columns:1fr}
 .entry-photos.p2{grid-template-columns:1fr 1fr}
@@ -312,6 +318,16 @@ input,textarea{font:inherit;color:inherit}
 }
 .field textarea{min-height:88px;resize:vertical;line-height:1.6}
 .field input:focus,.field textarea:focus{border-color:var(--peach);box-shadow:0 0 0 4px rgba(239,159,127,.13)}
+.summary-row{display:flex;gap:8px;align-items:stretch}
+.summary-row input{flex:1;min-width:0}
+.ai-btn{
+  flex:0 0 auto;white-space:nowrap;padding:0 14px;border-radius:16px;
+  font-size:13px;font-weight:800;color:var(--peach-deep);
+  background:var(--butter-soft);border:1px solid var(--line-strong);box-shadow:var(--shadow-sm);
+  transition:transform .08s ease;
+}
+.ai-btn:active{transform:scale(.97)}
+.ai-btn[disabled]{opacity:.6}
 .photo-edit-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px}
 .photo-cell{position:relative;border-radius:14px;overflow:hidden;aspect-ratio:1/1;background:linear-gradient(135deg,#f7e7d8,#f6e3ea)}
 .photo-cell img{width:100%;height:100%;object-fit:cover;display:block}
@@ -567,6 +583,15 @@ input,textarea{font:inherit;color:inherit}
           spellcheck="false" data-form-type="other" data-lpignore="true" name="pp_s5">
       </label>
 
+      <div class="field"><span>✏️ 한줄요약 <em>(선택 · 비워 두면 저장할 때 자동으로 채워요)</em></span>
+        <div class="summary-row">
+          <input type="text" id="entrySummary" maxlength="120" placeholder="오늘 하루를 한 줄로"
+            autocomplete="nope" aria-autocomplete="none" autocorrect="off" autocapitalize="off"
+            spellcheck="false" data-form-type="other" data-lpignore="true" name="pp_s15">
+          <button class="ai-btn" id="aiSummaryBtn" type="button" onclick="PP.aiSummary()">✨ AI 요약</button>
+        </div>
+      </div>
+
       <div class="field"><span>📷 사진 <em>(여러 장, 최대 12장)</em></span>
         <div class="photo-edit-grid" id="photoGrid"></div>
         <label class="photo-add" for="photoInput">＋ 사진 고르기</label>
@@ -743,6 +768,7 @@ var PP = (function () {
     verifying: false,
     busy: false,
     ready: false,
+    summarizing: false,
     demo: DEMO,
     pendingPhoto: [],
     pendingEntry: null
@@ -913,6 +939,7 @@ var PP = (function () {
       ate: String(raw.ate == null ? '' : raw.ate),
       went: String(raw.went == null ? '' : raw.went),
       memo: String(raw.memo == null ? '' : raw.memo),
+      summary: clipSummary(raw.summary),
       photos: photos,
       createdAt: String(raw.createdAt == null ? '' : raw.createdAt),
       updatedAt: String(raw.updatedAt == null ? '' : raw.updatedAt)
@@ -1017,9 +1044,107 @@ var PP = (function () {
     return { ok: true };
   }
 
+  /* ───────────── 한줄요약 (AI 요약 · 로컬 폴백) ───────────── */
+  var SUMMARY_MAX = 90;
+
+  function clipSummary(value) {
+    var text = String(value == null ? '' : value).replace(/\s+/g, ' ').trim();
+    if (text.length > 160) text = text.slice(0, 159).replace(/[\s,·.]+$/, '') + '…';
+    return text;
+  }
+
+  function summarySource(input) {
+    input = input || {};
+    return {
+      text: cleanText(input.text != null ? input.text : input.did),
+      meal: cleanText(input.meal != null ? input.meal : input.ate),
+      place: cleanText(input.place != null ? input.place : input.went)
+    };
+  }
+
+  function hasSummarySource(input) {
+    var src = summarySource(input);
+    return !!(src.text || src.meal || src.place);
+  }
+
+  /* 본문에서 첫 문장(또는 앞부분)만 잘라 한 줄로 쓴다 */
+  function summaryHead(text, max) {
+    var s = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    var end = -1;
+    for (var i = 0; i < s.length; i++) {
+      if ('.!?。？！'.indexOf(s.charAt(i)) >= 0) { end = i + 1; break; }
+    }
+    var head = (end > 0 && end <= max) ? s.slice(0, end) : s;
+    if (head.length > max) head = head.slice(0, max).replace(/[\s,·.]+$/, '') + '…';
+    return head.trim();
+  }
+
+  /* 서버 AI 요약을 못 쓸 때(키 없음 · 구버전 · 오프라인) 앱에서 만드는 한 줄 */
+  function buildLocalSummary(input) {
+    var src = summarySource(input);
+    if (!hasSummarySource(src)) return '';
+    var head = summaryHead(src.text, 60);
+    if (head) {
+      var line = head.replace(/[.。]$/, '');
+      var extras = [];
+      if (src.place) extras.push(src.place);
+      if (src.meal) extras.push(src.meal);
+      for (var i = 0; i < extras.length; i++) {
+        if ((line + ' · ' + extras[i]).length <= SUMMARY_MAX) line += ' · ' + extras[i];
+      }
+      return clipSummary(line);
+    }
+    if (src.place && src.meal) return clipSummary(src.place + '에서 ' + src.meal + ' 먹은 하루');
+    if (src.place) return clipSummary(src.place + ' 다녀온 하루');
+    return clipSummary(src.meal + ' 먹은 하루');
+  }
+
+  /* 서버 summarizeDiary 를 먼저 시도하고, 안 되면 로컬 폴백 — onDone(한 줄, 출처) */
+  function requestSummary(input, onDone) {
+    var src = summarySource(input);
+    var local = buildLocalSummary(src);
+    if (!hasSummarySource(src)) { onDone('', 'empty'); return; }
+    callServer('summarizeDiary', [{ text: src.text, meal: src.meal, place: src.place }], function (res) {
+      var text = clipSummary(res && (res.summary != null ? res.summary : res.text));
+      onDone(text || local, text ? 'server' : 'local');
+    }, function (message, code) {
+      onDone(local, code === 'no_key' ? 'no_key' : 'local');
+    });
+  }
+
+  function setAiBusy(busy) {
+    var btn = $('aiSummaryBtn');
+    if (!btn) return;
+    btn.disabled = !!busy;
+    btn.textContent = busy ? '정리 중…' : '✨ AI 요약';
+  }
+
+  function aiSummary() {
+    if (state.summarizing) return;
+    var input = {
+      text: ($('entryDid') || {}).value || '',
+      meal: ($('entryAte') || {}).value || '',
+      place: ($('entryWent') || {}).value || ''
+    };
+    if (!hasSummarySource(input)) { note('한 일·먹은 것·간 곳 중 하나를 먼저 적어 주세요.', 'warn'); return; }
+    state.summarizing = true;
+    setAiBusy(true);
+    requestSummary(input, function (text, source) {
+      state.summarizing = false;
+      setAiBusy(false);
+      if (!text) { note('요약할 내용이 아직 없어요.', 'warn'); return; }
+      if ($('entrySummary')) $('entrySummary').value = text;
+      if (source === 'server') note('한줄요약을 채웠어요 ✨');
+      else if (source === 'no_key') note('AI 키가 없어 간단히 정리했어요 ✨', 'warn');
+      else note('서버 대신 간단히 정리해 채웠어요 ✨');
+    });
+  }
+
   function photoPrimaryUrl(fileId) {
     return 'https://lh3.googleusercontent.com/d/' + String(fileId || '') + '=w1200';
   }
+
   function photoThumbUrl(fileId) {
     return 'https://drive.google.com/thumbnail?id=' + String(fileId || '') + '&sz=w1200';
   }
@@ -1438,6 +1563,10 @@ var PP = (function () {
       '<button onclick="PP.askDelete(\'' + escapeHtml(entry.id) + '\')">삭제</button>' +
       '</div></div>';
 
+    if (entry.summary) {
+      html += '<p class="entry-summary"><span class="summary-spark">✨</span>' + escapeHtml(entry.summary) + '</p>';
+    }
+
     var photos = entry.photos || [];
     if (photos.length) {
       var cls = photos.length === 1 ? 'p1' : (photos.length === 2 ? 'p2' : 'p3');
@@ -1586,6 +1715,7 @@ var PP = (function () {
     if ($('entryAte')) $('entryAte').value = entry ? entry.ate : '';
     if ($('entryWent')) $('entryWent').value = entry ? entry.went : '';
     if ($('entryMemo')) $('entryMemo').value = entry ? entry.memo : '';
+    if ($('entrySummary')) $('entrySummary').value = entry ? (entry.summary || '') : '';
 
     var chips = $('authorChips');
     var pick = entry ? entry.author : (storeGet(LS.author) || state.names[0]);
@@ -1708,6 +1838,7 @@ var PP = (function () {
       ate: ($('entryAte') || {}).value || '',
       went: ($('entryWent') || {}).value || '',
       memo: ($('entryMemo') || {}).value || '',
+      summary: ($('entrySummary') || {}).value || '',
       photoCount: state.photos.length
     };
   }
@@ -1764,6 +1895,7 @@ var PP = (function () {
         ate: form.ate,
         went: form.went,
         memo: form.memo,
+        summary: form.summary || '',
         photos: state.photos.filter(function (p) { return p.fileId; }).map(function (p) {
           return { fileId: p.fileId, name: p.name || '' };
         })
@@ -1780,6 +1912,19 @@ var PP = (function () {
         setSaveBusy(false);
         note('저장하지 못했어요: ' + message, 'err');
       });
+    }
+
+    /* 한줄요약을 비워 두고 저장하면 먼저 요약을 만들어 payload 에 담는다 */
+    form.summary = clipSummary(form.summary);
+    if (!form.summary && hasSummarySource({ text: form.did, meal: form.ate, place: form.went })) {
+      setSaveBusy(true, '한줄요약 정리 중…');
+      requestSummary({ text: form.did, meal: form.ate, place: form.went }, function (text) {
+        if (!state.ready) { state.busy = false; setSaveBusy(false); return; }
+        form.summary = clipSummary(text);
+        if (form.summary && $('entrySummary')) $('entrySummary').value = form.summary;
+        uploadNext();
+      });
+      return;
     }
 
     uploadNext();
@@ -2039,17 +2184,17 @@ var PP = (function () {
   }
 
   function demoEntries() {
-    function e(id, date, author, did, ate, went, memo, createdAt) {
+    function e(id, date, author, did, ate, went, memo, createdAt, summary) {
       return normalizeEntry({ id: id, date: date, author: author, did: did, ate: ate, went: went, memo: memo,
-        photos: [], createdAt: createdAt, updatedAt: createdAt });
+        summary: summary || '', photos: [], createdAt: createdAt, updatedAt: createdAt });
     }
     var today = todayKey();
     var yesterday = shiftDay(today, -1);
     var twoDays = shiftDay(today, -3);
     return sortEntries([
-      e('demo1', today, '엄마', '아침에 뽀송이랑 동네 한 바퀴. 낙엽 밟는 소리에 꼬리를 계속 흔들었다.', '닭가슴살 100g, 고구마 반 개', '집 앞 산책로', '오늘은 유난히 폭신했다.', today + 'T20:10:00'),
-      e('demo2', yesterday, '아빠', '주말이라 늦잠. 뽀송이가 세 번이나 얼굴을 핥아서 일어났다.', '아침은 토스트, 뽀송이는 사료', '근처 애견 카페 "멍멍"', '사장님이 간식을 두 번 줬다.', yesterday + 'T09:40:00'),
-      e('demo3', twoDays, '엄마', '미용하고 왔다. 공처럼 동글동글해짐.', '연어구이', '미용실', '냄새 맡느라 정신없었음.', twoDays + 'T18:05:00')
+      e('demo1', today, '엄마', '아침에 뽀송이랑 동네 한 바퀴. 낙엽 밟는 소리에 꼬리를 계속 흔들었다.', '닭가슴살 100g, 고구마 반 개', '집 앞 산책로', '오늘은 유난히 폭신했다.', today + 'T20:10:00', '뽀송이랑 아침 산책, 낙엽 밟으며 꼬리 흔든 하루'),
+      e('demo2', yesterday, '아빠', '주말이라 늦잠. 뽀송이가 세 번이나 얼굴을 핥아서 일어났다.', '아침은 토스트, 뽀송이는 사료', '근처 애견 카페 "멍멍"', '사장님이 간식을 두 번 줬다.', yesterday + 'T09:40:00', '뽀송이한테 얼굴 핥여서 일어난 늦잠 아침'),
+      e('demo3', twoDays, '엄마', '미용하고 왔다. 공처럼 동글동글해짐.', '연어구이', '미용실', '냄새 맡느라 정신없었음.', twoDays + 'T18:05:00', '미용하고 공처럼 동글동글해진 날')
     ]);
   }
 
@@ -2080,6 +2225,14 @@ var PP = (function () {
     photoPrimaryUrl: photoPrimaryUrl,
     photoThumbUrl: photoThumbUrl,
     parseNames: parseNames,
+    /* 한줄요약 */
+    clipSummary: clipSummary,
+    summarySource: summarySource,
+    hasSummarySource: hasSummarySource,
+    buildLocalSummary: buildLocalSummary,
+    requestSummary: requestSummary,
+    aiSummary: aiSummary,
+    entryHtml: entryHtml,
     /* 잠금 */
     pin: pin,
     pinDel: pinDel,
