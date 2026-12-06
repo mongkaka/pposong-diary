@@ -473,7 +473,12 @@ input,textarea{font:inherit;color:inherit}
       <span class="brand-puppy"><svg><use href="#bichon"></use></svg></span>
       <div><b>뽀송이 일기</b><small id="todayLabel"></small></div>
     </div>
-    <button class="icon-btn" id="lockNowBtn" onclick="PP.lockApp()" aria-label="잠금">🔒</button>
+    <button class="icon-btn" id="lockNowBtn" onclick="PP.lockApp()" aria-label="잠금">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+        <rect x="4.8" y="10.2" width="14.4" height="9.8" rx="3"></rect>
+        <path d="M8.4 10.2V7.6a3.6 3.6 0 0 1 7.2 0v2.6"></path>
+      </svg>
+    </button>
   </header>
 
   <div id="offlineBar" class="offline-bar" hidden>오프라인이에요 — 저장된 일기만 보여요</div>
@@ -1927,7 +1932,7 @@ var PP = (function () {
       state.entries = demoEntries();
       state.names = DEFAULT_NAMES.slice();
       $('demoBar').hidden = false;
-      enterApp(true);
+      enterApp(false);
       return;
     }
 
