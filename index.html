@@ -712,6 +712,7 @@ var PP = (function () {
     token: 'pp_token',
     session: 'pp_session',
     unlock: 'pp_unlock',
+    unlockDate: 'pp_unlock_date',
     hash: 'pp_lock_hash',
     names: 'pp_names',
     entries: 'pp_entries',
@@ -1073,10 +1074,7 @@ var PP = (function () {
 
   function handleAuthLost() {
     if (state.demo) return;
-    state.session = '';
-    state.passcode = '';
-    storeDel(LS.session);
-    storeDel(LS.unlock);
+    resetUnlock();
     lockApp('다시 잠금을 풀어 주세요.');
   }
 
@@ -1115,7 +1113,31 @@ var PP = (function () {
     persistEntries();
   }
 
-  /* ───────────── 잠금 ───────────── */
+  /* ───────────── 잠금 (당일 자정까지만 기억) ───────────── */
+  /* 오늘 푼 기록이 남아 있는지: 열림 표시 + 세션 + 오늘 날짜가 모두 맞아야 한다. */
+  function isUnlockedToday() {
+    return storeGet(LS.unlock) === '1'
+      && !!storeGet(LS.session)
+      && storeGet(LS.unlockDate) === todayKey();
+  }
+  /* 열림 상태(세션·열림 표시·푼 날짜)를 모두 지운다. 비밀번호 지문은 오프라인용으로 남긴다. */
+  function resetUnlock() {
+    state.session = '';
+    state.passcode = '';
+    state.pin = '';
+    storeDel(LS.session);
+    storeDel(LS.unlock);
+    storeDel(LS.unlockDate);
+  }
+  /* 앱을 켜 둔 채 자정이 지났는지 확인 — 지났으면 곧바로 다시 잠근다. */
+  function checkDayLock() {
+    if (state.demo) return false;
+    if (!state.ready) return false;
+    if (storeGet(LS.unlockDate) === todayKey()) return false;
+    lockApp('날짜가 바뀌어 다시 잠갔어요. 비밀번호를 눌러 주세요.');
+    return true;
+  }
+
   function renderPin() {
     var el = $('pinDots');
     if (!el) return;
@@ -1196,6 +1218,7 @@ var PP = (function () {
     storeSet(LS.session, state.session);
     storeSet(LS.hash, hashPin(state.pin));
     storeSet(LS.unlock, '1');
+    storeSet(LS.unlockDate, todayKey());
     state.verifying = false;
     state.pin = '';
     renderPin();
@@ -1218,11 +1241,8 @@ var PP = (function () {
 
   function lockApp(message) {
     if (state.demo) { state.demo = false; $('demoBar').hidden = true; }
-    state.session = '';
-    state.passcode = '';
-    state.pin = '';
-    storeDel(LS.session);
-    storeDel(LS.unlock);
+    resetUnlock();
+    state.ready = false;
     var app = $('app');
     var lock = $('lockScreen');
     if (app) app.hidden = true;
@@ -1941,16 +1961,43 @@ var PP = (function () {
       return;
     }
 
-    var unlocked = storeGet(LS.unlock) === '1';
+    var unlocked = isUnlockedToday();
     if (unlocked) {
       enterApp(false);
       if (!state.session && state.url) syncAll();
     } else {
+      var lockNote = '';
+      if (storeGet(LS.unlock) === '1') {
+        var hadDate = storeGet(LS.unlockDate);
+        resetUnlock();
+        lockNote = (hadDate && hadDate !== todayKey())
+          ? '날짜가 바뀌어 다시 잠갔어요.'
+          : '다시 잠갔어요. 비밀번호를 눌러 주세요.';
+      } else if (storeGet(LS.unlockDate)) {
+        resetUnlock();
+      }
       var appEl = $('app');
       var lockEl = $('lockScreen');
       if (appEl) appEl.hidden = true;
       if (lockEl) lockEl.hidden = false;
+      document.body.classList.add('locked');
+      renderPin();
+      setLockMsg(lockNote);
       renderHome();
+    }
+
+    /* ── 자정을 넘겨 다시 돌아왔을 때도 다시 잠그기 ── */
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) checkDayLock();
+      });
+    }
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('focus', function () { checkDayLock(); });
+    }
+    /* 화면을 켜 둔 채 자정을 넘기는 경우까지 1분마다 확인 */
+    if (typeof setInterval === 'function') {
+      try { setInterval(checkDayLock, 60 * 1000); } catch (err) {}
     }
 
     if ('serviceWorker' in navigator) {
@@ -2007,6 +2054,9 @@ var PP = (function () {
     pinDel: pinDel,
     submitPin: submitPin,
     lockApp: lockApp,
+    isUnlockedToday: isUnlockedToday,
+    checkDayLock: checkDayLock,
+    resetUnlock: resetUnlock,
     openConnect: openConnect,
     closeConnect: closeConnect,
     saveConnectFromLock: saveConnectFromLock,
