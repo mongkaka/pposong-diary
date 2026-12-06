@@ -761,6 +761,20 @@ var PP = (function () {
   function storeDel(key) {
     try { localStorage.removeItem(key); } catch (err) {}
   }
+  /* 주소·접속 키처럼 복사·붙여넣기로 들어오는 값의 앞뒤 공백·줄바꿈·보이지 않는 문자를 걷어낸다 */
+  function cleanText(value) {
+    return String(value == null ? '' : value).replace(/[\u200b-\u200d\ufeff]/g, '').trim();
+  }
+  /* 저장된 연결 설정을 읽으면서, 공백이 섞여 남아 있던 예전 값은 그 자리에서 정리해 다시 저장한다 */
+  function storedClean(key) {
+    var raw = storeGet(key);
+    if (raw == null) return '';
+    var clean = cleanText(raw);
+    if (clean !== raw) {
+      if (clean) storeSet(key, clean); else storeDel(key);
+    }
+    return clean;
+  }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
   function todayKey() {
@@ -1029,7 +1043,11 @@ var PP = (function () {
 
   /* ───────────── 서버 통신 ───────────── */
   function callServer(fn, args, onOk, onErr) {
-    var url = String(state.url || '').trim();
+    /* 저장된 값이든 어디서 넣은 값이든, 요청 직전에 한 번 더 공백을 걷어낸다 */
+    var url = cleanText(state.url);
+    state.url = url;
+    var token = cleanText(state.token);
+    state.token = token;
     if (!url) {
       var err0 = new Error('웹앱 주소가 없어요. 설정에서 연결해 주세요.');
       err0.code = 'nourl';
@@ -1039,8 +1057,8 @@ var PP = (function () {
     var payload = {
       fn: fn,
       args: (Object.prototype.toString.call(args) === '[object Array]') ? args : [],
-      token: state.token || '',
-      session: state.session || '',
+      token: token,
+      session: cleanText(state.session),
       passcode: state.passcode || ''
     };
     return fetch(url, {
@@ -1170,6 +1188,18 @@ var PP = (function () {
     el.textContent = text || '';
     el.className = 'lock-msg' + (kind ? ' ' + kind : '');
   }
+  /* 서버가 'auth'로 돌려준 오류가 접속 키 때문인지 비밀번호 때문인지 구분한다 */
+  function authErrorMessage(message, code) {
+    var text = String(message == null ? '' : message);
+    if (code === 'auth') {
+      if (text.indexOf('접속 키') >= 0 || text.indexOf('API_TOKEN') >= 0 || text.indexOf('키가 맞지') >= 0) {
+        return '접속 키가 맞지 않아요. ⚙️ 연결 설정을 확인해 주세요.';
+      }
+      return '비밀번호가 맞지 않아요.';
+    }
+    return '서버에 연결할 수 없어요. ⚙️ 연결 설정을 확인해 주세요.';
+  }
+
   function failPin(message) {
     setLockMsg(message || '비밀번호가 맞지 않아요.', '');
     state.pin = '';
@@ -1208,7 +1238,7 @@ var PP = (function () {
         note('오프라인이에요 — 저장된 일기만 보여요', 'warn');
         return;
       }
-      failPin(code === 'auth' ? '비밀번호가 맞지 않아요.' : '서버에 연결할 수 없어요. ⚙️ 연결 설정을 확인해 주세요.');
+      failPin(authErrorMessage(message, code));
     });
   }
 
@@ -1266,8 +1296,8 @@ var PP = (function () {
     if (modal) modal.hidden = true;
   }
   function saveConnectFromLock() {
-    var url = String(($('lockUrl') || {}).value || '').trim();
-    var token = String(($('lockToken') || {}).value || '').trim();
+    var url = cleanText(($('lockUrl') || {}).value);
+    var token = cleanText(($('lockToken') || {}).value);
     if (!url) { setText('lockConnStatus', '웹앱 주소를 넣어 주세요.', 'err'); return; }
     if (!/^https:\/\//.test(url)) { setText('lockConnStatus', 'https:// 로 시작하는 주소를 넣어 주세요.', 'err'); return; }
     state.url = url;
@@ -1838,8 +1868,8 @@ var PP = (function () {
   }
 
   function saveConnection() {
-    var url = String(($('setUrl') || {}).value || '').trim();
-    var token = String(($('setToken') || {}).value || '').trim();
+    var url = cleanText(($('setUrl') || {}).value);
+    var token = cleanText(($('setToken') || {}).value);
     if (!url) { setText('connStatus', '웹앱 주소를 넣어 주세요.', 'err'); return; }
     if (!/^https:\/\//.test(url)) { setText('connStatus', 'https:// 로 시작하는 주소를 넣어 주세요.', 'err'); return; }
     state.url = url;
@@ -1852,8 +1882,8 @@ var PP = (function () {
   }
 
   function testConnection() {
-    var url = String(($('setUrl') || {}).value || '').trim();
-    var token = String(($('setToken') || {}).value || '').trim();
+    var url = cleanText(($('setUrl') || {}).value);
+    var token = cleanText(($('setToken') || {}).value);
     if (!url) { setText('connStatus', '웹앱 주소를 먼저 넣어 주세요.', 'err'); return; }
     state.url = url;
     state.token = token;
@@ -1941,8 +1971,9 @@ var PP = (function () {
 
   /* ───────────── 처음 열 때 ───────────── */
   function init() {
-    state.url = String(storeGet(LS.url) || '').trim();
-    state.token = String(storeGet(LS.token) || '').trim();
+    /* 예전에 공백·줄바꿈이 섞여 저장된 주소·접속 키도 여기서 정리된다 */
+    state.url = storedClean(LS.url);
+    state.token = storedClean(LS.token);
     state.session = String(storeGet(LS.session) || '');
     state.names = parseNames(storeGet(LS.names));
     state.entries = loadCached();
@@ -2093,6 +2124,8 @@ var PP = (function () {
     photoFallback: photoFallback,
     callServer: callServer,
     syncAll: syncAll,
+    authErrorMessage: authErrorMessage,
+    cleanText: cleanText,
     /* 미리보기용 */
     demoEntries: demoEntries
   };
