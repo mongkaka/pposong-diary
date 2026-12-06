@@ -283,17 +283,20 @@ input,textarea{font:inherit;color:inherit}
 .cal-week span:last-child{color:#7fa8c9}
 .cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:2px}
 .cal-cell{
-  position:relative;aspect-ratio:1/1.06;border-radius:12px;display:flex;flex-direction:column;
-  align-items:center;justify-content:center;gap:2px;font-size:13.5px;font-weight:600;color:var(--ink-soft);
+  position:relative;height:52px;border-radius:14px;display:flex;flex-direction:column;
+  align-items:center;justify-content:center;gap:3px;font-size:13.5px;font-weight:600;color:var(--ink-soft);
   transition:.15s;
 }
 .cal-cell.out{color:var(--muted);opacity:.35}
 .cal-cell.today{box-shadow:inset 0 0 0 1.5px var(--peach)}
 .cal-cell.sel{background:linear-gradient(160deg,#f8c3a8,#f0a384);color:#fff;box-shadow:0 8px 18px rgba(228,131,95,.24)}
-.cal-cell .paw{font-size:8.5px;line-height:1;height:9px}
+.cal-cell .dot{width:5px;height:5px;border-radius:50%;background:var(--peach);opacity:.85}
 .cal-cell .cnt{font-size:9px;font-weight:800;color:var(--peach-deep)}
+.cal-cell.sel .dot{background:#fff;opacity:1}
 .cal-cell.sel .cnt{color:#fff}
-.cal-legend{margin:10px 4px 6px;font-size:11.5px;color:var(--muted)}
+.cal-cell .marks{display:flex;align-items:center;gap:3px;height:9px}
+.cal-legend{margin:10px 4px 6px;font-size:11.5px;color:var(--muted);display:flex;align-items:center;gap:6px}
+.cal-legend .legend-dot{width:6px;height:6px;border-radius:50%;background:var(--peach);display:inline-block}
 .cal-day-title{margin:18px 2px 4px;font-size:14px;font-weight:800}
 
 /* ───────────── 쓰기 ───────────── */
@@ -520,7 +523,7 @@ input,textarea{font:inherit;color:inherit}
         <div class="cal-week"><span>일</span><span>월</span><span>화</span><span>수</span><span>목</span><span>금</span><span>토</span></div>
         <div class="cal-grid" id="calGrid"></div>
       </div>
-      <p class="cal-legend">🐾 일기가 있는 날 · 날짜를 누르면 그날 일기가 보여요</p>
+      <p class="cal-legend"><span class="legend-dot"></span> 일기가 있는 날 · 날짜를 누르면 그날 일기가 보여요</p>
       <div class="cal-day-title" id="calDayTitle"></div>
       <div id="calDayList" class="timeline"></div>
     </section>
@@ -1431,7 +1434,9 @@ var PP = (function () {
       grid.innerHTML = cal.cells.map(function (cell) {
         var cls = 'cal-cell' + (cell.inMonth ? '' : ' out') + (cell.isToday ? ' today' : '') +
           (cell.date === state.selectedDate ? ' sel' : '');
-        var marks = cell.count ? ('<span class="paw">🐾</span>' + (cell.count > 1 ? '<span class="cnt">' + cell.count + '</span>' : '')) : '<span class="paw"></span>';
+        var marks = cell.count
+          ? ('<span class="marks"><span class="dot"></span>' + (cell.count > 1 ? '<span class="cnt">' + cell.count + '</span>' : '') + '</span>')
+          : '<span class="marks"></span>';
         return '<button class="' + cls + '" onclick="PP.selectDate(\'' + cell.date + '\')">' +
           '<span>' + cell.day + '</span>' + marks + '</button>';
       }).join('');
