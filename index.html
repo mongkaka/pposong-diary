@@ -302,7 +302,7 @@ input,textarea{font:inherit;color:inherit}
 .video-modal{background:rgba(28,20,15,.74)}
 .video-modal .video-shell{width:100%;max-width:520px}
 .video-modal-card{
-  display:flex;flex-direction:column;gap:12px;
+  display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 28px);overflow-y:auto;
   background:var(--card);border-radius:22px;padding:14px;box-shadow:0 24px 50px rgba(0,0,0,.35);
 }
 .video-modal-head{display:flex;align-items:center;justify-content:space-between;font-size:15px}
@@ -311,7 +311,7 @@ input,textarea{font:inherit;color:inherit}
   color:var(--ink-soft);font-size:13px;display:grid;place-items:center;
 }
 .video-frame{
-  position:relative;width:100%;height:62vh;max-height:560px;border-radius:16px;overflow:hidden;background:#120d0a;
+  position:relative;width:100%;height:min(56vh,520px);border-radius:16px;overflow:hidden;background:#120d0a;
 }
 .video-frame iframe{width:100%;height:100%;border:0;display:block}
 .video-note{margin:0;font-size:11.5px;line-height:1.5;color:var(--muted)}
@@ -717,7 +717,7 @@ input,textarea{font:inherit;color:inherit}
            브라우저가 막으면 서버에서 다시 불러와 꼭 보이게 해요.</p>
         <div class="kv"><span>폴더</span><b><a id="folderLink" href="#" target="_blank" rel="noopener">드라이브에서 열기</a></b></div>
         <div class="kv"><span>보관 중인 일기</span><b id="entryCount">0개</b></div>
-        <div class="kv"><span>보관 중인 사진</span><b id="photoCount">0장</b></div>
+        <div class="kv"><span>보관 중인 사진 · 영상</span><b id="photoCount">0개</b></div>
       </div>
 
       <div class="card">
@@ -780,7 +780,7 @@ input,textarea{font:inherit;color:inherit}
 </div>
 
 <!-- 동영상 재생 (구글 드라이브 미리보기) -->
-<div class="modal video-modal" id="videoModal" hidden>
+<div class="modal video-modal" id="videoModal" hidden role="dialog" aria-modal="true" aria-label="동영상 재생">
   <div class="video-shell" id="videoModalBody"></div>
 </div>
 
@@ -1136,7 +1136,7 @@ var PP = (function () {
       return { ok: false, message: '날짜를 다시 골라 주세요.' };
     }
     if (photos > MAX_PHOTOS) {
-      return { ok: false, message: '사진은 ' + MAX_PHOTOS + '장까지 올릴 수 있어요.' };
+      return { ok: false, message: '사진·영상은 ' + MAX_PHOTOS + '개까지 올릴 수 있어요.' };
     }
     return { ok: true };
   }
@@ -1288,6 +1288,24 @@ var PP = (function () {
   function isVideoPhoto(photo) {
     if (!photo) return false;
     return String(photo.kind || '') === 'video' || isVideoMime(photo.mimeType);
+  }
+
+  /* 파일 종류가 비어 있는 픽커도 있어 이름 확장자로도 영상인지 본다 (아이폰 .mov 등) */
+  function looksLikeVideo(file) {
+    if (isVideoMime(file && file.type)) return true;
+    if (file && file.type) return false;
+    return /\.(mp4|mov|m4v|webm|3gp)$/i.test(String((file && file.name) || ''));
+  }
+
+  function videoMimeFor(file) {
+    var mime = String((file && file.type) || '').toLowerCase();
+    if (mime) return mime;
+    var name = String((file && file.name) || '').toLowerCase();
+    if (/\.mov$/.test(name)) return 'video/quicktime';
+    if (/\.webm$/.test(name)) return 'video/webm';
+    if (/\.3gp$/.test(name)) return 'video/3gpp';
+    if (/\.m4v$/.test(name)) return 'video/x-m4v';
+    return 'video/mp4';
   }
 
   /* 파일을 고른 순간의 검사 — 크기·형식. 문제가 없으면 '' */
@@ -1710,7 +1728,7 @@ var PP = (function () {
     if ($('photoCount')) {
       var total = 0;
       state.entries.forEach(function (e) { total += (e.photos || []).length; });
-      $('photoCount').textContent = total + '장';
+      $('photoCount').textContent = total + '개';
     }
     var box = $('timeline');
     if (!box) return;
@@ -1905,7 +1923,7 @@ var PP = (function () {
     if ($('photoCount')) {
       var total = 0;
       state.entries.forEach(function (e) { total += (e.photos || []).length; });
-      $('photoCount').textContent = total + '장';
+      $('photoCount').textContent = total + '개';
     }
   }
 
@@ -2087,12 +2105,12 @@ var PP = (function () {
 
     var done = 0;
     files.forEach(function (file) {
-      if (isVideoMime(file && file.type)) note('영상을 확인하는 중…');
+      if (looksLikeVideo(file)) note('영상을 확인하는 중…');
       addOneFile(file, function (err, item) {
         done++;
         if (!err && item) {
           state.photos.push(item);
-          if (isVideoPhoto(item)) note(videoSecondsLabel(item.duration) + '를 골랐어요 · 저장하면 그대로 올라가요.');
+          if (isVideoPhoto(item)) note(videoSecondsLabel(item.duration) + '을 골랐어요 · 저장하면 그대로 올라가요.');
         }
         if (err) note(err.message || '파일을 읽지 못했어요.', 'err');
         renderPhotoEditor();
@@ -2105,7 +2123,7 @@ var PP = (function () {
   }
 
   function addOneFile(file, callback) {
-    if (isVideoMime(file && file.type)) { addVideoFile(file, callback); return; }
+    if (looksLikeVideo(file)) { addVideoFile(file, callback); return; }
     compressImage(file, callback);
   }
 
@@ -2149,7 +2167,7 @@ var PP = (function () {
         if (bytes > MAX_VIDEO_BYTES) { callback(new Error(VIDEO_BIG_MESSAGE)); return; }
         callback(null, {
           fileId: '', name: String(file.name || 'pposong'), kind: 'video',
-          mimeType: String(file.type || 'video/mp4'), dataUrl: dataUrl, size: bytes,
+          mimeType: videoMimeFor(file), dataUrl: dataUrl, size: bytes,
           duration: (meta && isFinite(Number(meta.duration))) ? Number(meta.duration) : 0
         });
       };
@@ -2601,6 +2619,8 @@ var PP = (function () {
     /* 동영상 */
     isVideoMime: isVideoMime,
     isVideoPhoto: isVideoPhoto,
+    looksLikeVideo: looksLikeVideo,
+    videoMimeFor: videoMimeFor,
     normalizePhoto: normalizePhoto,
     videoFileError: videoFileError,
     videoDurationError: videoDurationError,
