@@ -278,6 +278,50 @@ input,textarea{font:inherit;color:inherit}
   content:attr(data-more);position:absolute;inset:0;display:grid;place-items:center;
   background:rgba(53,38,28,.42);color:#fff;font-weight:800;font-size:15px;
 }
+/* ───────────── 짧은 영상 ───────────── */
+.video-thumb{
+  position:relative;display:block;width:100%;height:100%;padding:0;border:0;cursor:pointer;
+  background:linear-gradient(135deg,#f7e7d8,#f6e3ea);overflow:hidden;
+}
+.video-thumb img{width:100%;height:100%;object-fit:cover;display:block;aspect-ratio:1/1}
+.entry-photos.p1 .video-thumb img{aspect-ratio:4/3;max-height:420px}
+.play-badge{
+  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:46px;height:46px;border-radius:50%;padding-left:3px;
+  background:rgba(40,28,20,.55);color:#fff;font-size:16px;
+  display:grid;place-items:center;box-shadow:0 6px 16px rgba(0,0,0,.24);
+  backdrop-filter:blur(2px);pointer-events:none;
+}
+.entry-photos.p3 .play-badge{width:34px;height:34px;font-size:12px;padding-left:2px}
+.photo-cell .play-badge{width:36px;height:36px;font-size:13px}
+.video-cell .video-pending{
+  width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  background:linear-gradient(135deg,#f3e0d2,#f0dbe4);color:#8a6a58;font-size:11px;font-weight:800;
+}
+.video-cell .video-pending .play-badge{position:static;transform:none;pointer-events:none}
+.video-modal{background:rgba(28,20,15,.74)}
+.video-modal .video-shell{width:100%;max-width:520px}
+.video-modal-card{
+  display:flex;flex-direction:column;gap:12px;
+  background:var(--card);border-radius:22px;padding:14px;box-shadow:0 24px 50px rgba(0,0,0,.35);
+}
+.video-modal-head{display:flex;align-items:center;justify-content:space-between;font-size:15px}
+.video-close{
+  width:32px;height:32px;border-radius:50%;background:var(--cream);border:1px solid var(--line);
+  color:var(--ink-soft);font-size:13px;display:grid;place-items:center;
+}
+.video-frame{
+  position:relative;width:100%;height:62vh;max-height:560px;border-radius:16px;overflow:hidden;background:#120d0a;
+}
+.video-frame iframe{width:100%;height:100%;border:0;display:block}
+.video-note{margin:0;font-size:11.5px;line-height:1.5;color:var(--muted)}
+.video-actions{display:flex;gap:8px}
+.video-actions a{
+  flex:1;text-align:center;padding:11px 8px;border-radius:13px;text-decoration:none;
+  background:var(--butter-soft);border:1px solid var(--line-strong);color:var(--peach-deep);
+  font-size:12.5px;font-weight:800;
+}
+.video-modal-card .ghost-btn{padding:12px;font-size:13px;border-radius:13px}
 .empty{
   text-align:center;padding:36px 20px;color:var(--muted);font-size:14px;
   background:var(--card);border:1px dashed var(--line-strong);border-radius:var(--radius);
@@ -604,12 +648,12 @@ input,textarea{font:inherit;color:inherit}
         </div>
       </div>
 
-      <div class="field"><span>📷 사진 <em>(여러 장, 최대 12장)</em></span>
+      <div class="field"><span>📷 사진 · 짧은 영상 <em>(영상은 10초·25MB 이하 · 최대 12개)</em></span>
         <div class="photo-edit-grid" id="photoGrid"></div>
-        <label class="photo-add" for="photoInput">＋ 사진 고르기</label>
-        <input type="file" id="photoInput" accept="image/*" multiple hidden
+        <label class="photo-add" for="photoInput">＋ 사진 · 짧은 영상(10초)</label>
+        <input type="file" id="photoInput" accept="image/*,video/*" multiple hidden
                onchange="PP.addPhotos(this.files)">
-        <p class="hint" id="photoHint">폰에서 알맞게 줄여 올리고, 드라이브 ‘뽀송이 일기 사진’ 폴더에 보관해요.</p>
+        <p class="hint" id="photoHint">사진은 폰에 맞게 줄여서, 영상은 10초·25MB 이하 그대로 드라이브 ‘뽀송이 일기 사진’ 폴더에 보관해요.</p>
       </div>
 
       <div class="save-bar">
@@ -735,6 +779,11 @@ input,textarea{font:inherit;color:inherit}
   </div>
 </div>
 
+<!-- 동영상 재생 (구글 드라이브 미리보기) -->
+<div class="modal video-modal" id="videoModal" hidden>
+  <div class="video-shell" id="videoModalBody"></div>
+</div>
+
 <script>
 /* ═══════════════════════════════════════════════════════════════
  *  🐶 뽀송이 일기 — 프런트엔드
@@ -762,8 +811,35 @@ var PP = (function () {
   var MAX_WEATHER = 40;
   var MAX_PHOTOS = 12;
   var MAX_DIM = 1400;
+  /* 짧은 영상 — 앱에서 줄이지 않고 그대로 올린다 (서버 uploadPhoto 와 같은 한도) */
+  var MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+  var MAX_VIDEO_SECONDS = 10;
+  var VIDEO_MIMES = ['video/mp4', 'video/quicktime', 'video/webm', 'video/3gpp', 'video/x-m4v'];
+  var VIDEO_BIG_MESSAGE = '동영상이 25MB를 넘어요. 조금 짧거나 낮은 화질로 골라 주세요.';
+  var VIDEO_LONG_MESSAGE = '동영상은 10초 이하만 올릴 수 있어요.';
+  var VIDEO_TYPE_MESSAGE = '이 동영상 형식은 올릴 수 없어요. mp4 · mov · webm 으로 다시 골라 주세요.';
+  /* 영상을 읽지 못해 썸네일이 없을 때 대신 보여 줄 그림 */
+  var VIDEO_PLACEHOLDER = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240">' +
+    '<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">' +
+    '<stop offset="0" stop-color="#f7e7d8"/><stop offset="1" stop-color="#f6e3ea"/></linearGradient></defs>' +
+    '<rect width="240" height="240" fill="url(#g)"/>' +
+    '<circle cx="120" cy="120" r="46" fill="#fffdf9" opacity="0.82"/>' +
+    '<path d="M106 94 L152 120 L106 146 Z" fill="#e79a92"/>' +
+    '</svg>');
   var DEMO = false;
   try { DEMO = /(^|[?&])demo=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { DEMO = false; }
+
+  /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
+  var DEMO_VIDEO_PHOTO = {
+    fileId: 'demo-video-pposong',
+    name: 'pposong-demo.mp4',
+    kind: 'video',
+    mimeType: 'video/mp4',
+    thumb: 'demo/pposong-demo.jpg',
+    previewUrl: 'demo/pposong-demo.mp4',
+    downloadUrl: 'demo/pposong-demo.mp4'
+  };
 
   var state = {
     url: '',
@@ -947,10 +1023,8 @@ var PP = (function () {
     var list = raw.photos;
     if (Object.prototype.toString.call(list) === '[object Array]') {
       for (var i = 0; i < list.length; i++) {
-        var p = list[i] || {};
-        var fileId = String(p.fileId == null ? '' : p.fileId).trim();
-        if (!fileId) continue;
-        photos.push({ fileId: fileId, name: String(p.name == null ? '' : p.name), url: photoPrimaryUrl(fileId), thumb: photoThumbUrl(fileId) });
+        var photo = normalizePhoto(list[i]);
+        if (photo) photos.push(photo);
       }
     }
     return {
@@ -1170,6 +1244,97 @@ var PP = (function () {
 
   function photoThumbUrl(fileId) {
     return 'https://drive.google.com/thumbnail?id=' + String(fileId || '') + '&sz=w1200';
+  }
+
+  /* ───────────── 동영상 (10초 · 25MB 이하 그대로) ───────────── */
+
+  function isVideoMime(mime) {
+    return /^video\//i.test(String(mime == null ? '' : mime));
+  }
+
+  function videoPreviewUrl(fileId) {
+    return 'https://drive.google.com/file/d/' + String(fileId || '') + '/preview';
+  }
+
+  function videoDownloadUrl(fileId) {
+    return 'https://drive.google.com/uc?export=download&id=' + String(fileId || '');
+  }
+
+  /* 서버가 준 photo 객체(또는 캐시에 있던 값)를 화면이 쓰는 모양으로 맞춘다.
+     kind·mimeType·previewUrl·downloadUrl·thumb 가 있으면 그대로 살리고,
+     v1 서버처럼 사진 정보만 주는 응답은 kind:'image' 로 채운다. */
+  function normalizePhoto(raw) {
+    raw = raw || {};
+    var fileId = String(raw.fileId == null ? '' : raw.fileId).trim();
+    if (!fileId) return null;
+    var mimeType = String(raw.mimeType == null ? '' : raw.mimeType).trim();
+    var kind = (String(raw.kind == null ? '' : raw.kind).trim() === 'video' || isVideoMime(mimeType)) ? 'video' : 'image';
+    if (!mimeType) mimeType = kind === 'video' ? 'video/mp4' : 'image/jpeg';
+    var photo = {
+      fileId: fileId,
+      name: String(raw.name == null ? '' : raw.name),
+      kind: kind,
+      mimeType: mimeType,
+      url: String(raw.url == null ? '' : raw.url) || photoPrimaryUrl(fileId),
+      thumb: String(raw.thumb == null ? '' : raw.thumb) || photoThumbUrl(fileId)
+    };
+    if (kind === 'video') {
+      photo.previewUrl = String(raw.previewUrl == null ? '' : raw.previewUrl) || videoPreviewUrl(fileId);
+      photo.downloadUrl = String(raw.downloadUrl == null ? '' : raw.downloadUrl) || videoDownloadUrl(fileId);
+    }
+    return photo;
+  }
+
+  function isVideoPhoto(photo) {
+    if (!photo) return false;
+    return String(photo.kind || '') === 'video' || isVideoMime(photo.mimeType);
+  }
+
+  /* 파일을 고른 순간의 검사 — 크기·형식. 문제가 없으면 '' */
+  function videoFileError(file) {
+    var size = Number((file && file.size) || 0);
+    var mime = String((file && file.type) || '').toLowerCase();
+    if (size > MAX_VIDEO_BYTES) return VIDEO_BIG_MESSAGE;
+    if (mime && VIDEO_MIMES.indexOf(mime) === -1) return VIDEO_TYPE_MESSAGE;
+    return '';
+  }
+
+  /* 영상 길이 — 메타데이터를 못 읽었거나(NaN·Infinity) 0이면 막지 않는다.
+     10초를 넘는 것이 명확할 때만(반올림 여유 0.2초) 막는다. */
+  function videoDurationError(seconds) {
+    var value = Number(seconds);
+    if (typeof seconds === 'boolean' || seconds === '' || !isFinite(value) || value <= 0) return '';
+    if (value > MAX_VIDEO_SECONDS + 0.2) return VIDEO_LONG_MESSAGE;
+    return '';
+  }
+
+  function videoSecondsLabel(seconds) {
+    var value = Number(seconds);
+    if (!isFinite(value) || value <= 0) return '영상';
+    return Math.max(1, Math.round(value)) + '초 영상';
+  }
+
+  /* uploadPhoto 로 보낼 값 — 영상은 줄이지 않은 원본 data URI 그대로 */
+  function uploadArgs(item) {
+    item = item || {};
+    var mime = String(item.mimeType || '');
+    if (!mime) mime = isVideoPhoto(item) ? 'video/mp4' : 'image/jpeg';
+    return { data: String(item.dataUrl || ''), mimeType: mime, name: String(item.name || '뽀송이') };
+  }
+
+  /* saveEntry 로 보낼 값 — 서버가 시트에 그대로 저장하는 정보 */
+  function photoMeta(item) {
+    item = item || {};
+    var out = { fileId: String(item.fileId || ''), name: String(item.name || '') };
+    var kind = isVideoPhoto(item) ? 'video' : 'image';
+    out.kind = kind;
+    if (item.mimeType) out.mimeType = String(item.mimeType);
+    if (kind === 'video') {
+      out.previewUrl = String(item.previewUrl || '') || videoPreviewUrl(out.fileId);
+      out.downloadUrl = String(item.downloadUrl || '') || videoDownloadUrl(out.fileId);
+    }
+    out.thumb = String(item.thumb || '') || photoThumbUrl(out.fileId);
+    return out;
   }
 
   function parseNames(text) {
@@ -1617,12 +1782,86 @@ var PP = (function () {
   }
 
   function photoImgHtml(photo) {
+    if (isVideoPhoto(photo)) return videoThumbHtml(photo);
     var fileId = escapeHtml(photo.fileId);
     var cached = photoCache[photo.fileId];
     var src = escapeHtml(cached || photoPrimaryUrl(photo.fileId));
     var step = cached ? 2 : 0;
     return '<img src="' + src + '" alt="뽀송이 사진" loading="lazy" decoding="async" ' +
       'data-file-id="' + fileId + '" data-step="' + step + '" onerror="PP.photoFallback(this)">';
+  }
+
+  /* 타임라인·달력의 영상 카드 — 드라이브 썸네일(첫 장면) + 가운데 ▶ 뱃지 */
+  function videoThumbHtml(photo) {
+    var fileId = escapeHtml(photo.fileId);
+    var src = escapeHtml(photo.thumb || photoThumbUrl(photo.fileId));
+    return '<button type="button" class="video-thumb" data-file-id="' + fileId + '" ' +
+      'onclick="PP.openVideoById(\'' + fileId + '\')" aria-label="동영상 재생">' +
+      '<img src="' + src + '" alt="뽀송이 영상" loading="lazy" decoding="async" ' +
+      'data-file-id="' + fileId + '" onerror="PP.videoThumbFallback(this)">' +
+      '<span class="play-badge" aria-hidden="true">▶</span></button>';
+  }
+
+  /* 영상 재생 모달 — 구글 드라이브 미리보기(previewUrl) iframe */
+  function renderVideoModal(photo) {
+    photo = photo || {};
+    var preview = String(photo.previewUrl || '') || videoPreviewUrl(photo.fileId);
+    var download = String(photo.downloadUrl || '') || videoDownloadUrl(photo.fileId);
+    return '<div class="video-modal-card">' +
+      '<div class="video-modal-head"><b>🎬 뽀송이 영상</b>' +
+      '<button type="button" class="video-close" onclick="PP.closeVideo()" aria-label="닫기">✕</button></div>' +
+      '<div class="video-frame"><iframe src="' + escapeHtml(preview) + '" title="뽀송이 영상" ' +
+      'allow="autoplay; encrypted-media; fullscreen" allowfullscreen loading="lazy"></iframe></div>' +
+      '<p class="video-note">방금 올린 영상은 드라이브에서 준비하는 데 잠깐 걸릴 수 있어요. 검은 화면이면 조금 뒤에 다시 열어 주세요.</p>' +
+      '<div class="video-actions">' +
+      '<a href="' + escapeHtml(preview) + '" target="_blank" rel="noopener">드라이브에서 열기</a>' +
+      '<a href="' + escapeHtml(download) + '" target="_blank" rel="noopener">원본 내려받기</a>' +
+      '</div>' +
+      '<button type="button" class="ghost-btn wide" onclick="PP.closeVideo()">닫기</button>' +
+      '</div>';
+  }
+
+  function openVideo(photo) {
+    if (!photo) return;
+    var modal = $('videoModal');
+    var body = $('videoModalBody');
+    if (!modal || !body) return;
+    body.innerHTML = renderVideoModal(photo);
+    modal.hidden = false;
+  }
+
+  function findPhoto(fileId) {
+    var id = String(fileId || '');
+    var i, j, list;
+    for (i = 0; i < state.entries.length; i++) {
+      list = state.entries[i].photos || [];
+      for (j = 0; j < list.length; j++) if (list[j].fileId === id) return list[j];
+    }
+    list = state.photos || [];
+    for (j = 0; j < list.length; j++) if (list[j].fileId === id) return list[j];
+    return null;
+  }
+
+  function openVideoById(fileId) {
+    var photo = findPhoto(fileId);
+    if (!photo) { note('영상을 찾지 못했어요. 새로고침 해 주세요.', 'err'); return; }
+    openVideo(photo);
+  }
+
+  function closeVideo() {
+    var modal = $('videoModal');
+    if (modal) modal.hidden = true;
+    var body = $('videoModalBody');
+    if (body) body.innerHTML = '';   /* 닫으면 iframe 도 함께 내려 재생을 멈춘다 */
+  }
+
+  /* 영상 썸네일이 안 뜨면 깔끔한 플레이스홀더로 (영상 바이트는 <img> 로 못 그린다) */
+  function videoThumbFallback(img) {
+    if (!img || !img.getAttribute) return;
+    if (img.getAttribute('data-step') === 'placeholder') return;
+    img.setAttribute('data-step', 'placeholder');
+    img.src = VIDEO_PLACEHOLDER;
+    img.classList.remove('broken');
   }
 
   function puppySvg() {
@@ -1731,9 +1970,7 @@ var PP = (function () {
 
   function openWrite(entry) {
     state.editing = entry ? entry.id : '';
-    state.photos = entry ? (entry.photos || []).map(function (p) {
-      return { fileId: p.fileId, name: p.name || '', url: p.url || photoPrimaryUrl(p.fileId), thumb: p.thumb || photoThumbUrl(p.fileId) };
-    }) : [];
+    state.photos = entry ? (entry.photos || []).map(function (p) { return normalizePhoto(p); }).filter(function (p) { return !!p; }) : [];
 
     if ($('writeTitle')) $('writeTitle').textContent = entry ? '일기 고치기' : '오늘의 일기';
     if ($('entryDate')) $('entryDate').value = entry ? entry.date : todayKey();
@@ -1798,19 +2035,36 @@ var PP = (function () {
     var grid = $('photoGrid');
     if (grid) {
       grid.innerHTML = state.photos.map(function (photo, index) {
-        var src = photo.dataUrl || photoCache[photo.fileId] || photo.url || photoPrimaryUrl(photo.fileId);
-        return '<div class="photo-cell">' +
-          '<img src="' + escapeHtml(src) + '" alt="고른 사진" ' +
-          'data-file-id="' + escapeHtml(photo.fileId || '') + '" onerror="PP.photoFallback(this)">' +
-          '<button onclick="PP.removePhoto(' + index + ')" aria-label="사진 빼기">✕</button></div>';
+        return photoCellHtml(photo, index);
       }).join('');
     }
     var hint = $('photoHint');
     if (hint) {
       hint.textContent = state.photos.length
-        ? state.photos.length + '장 골랐어요 · 최대 ' + MAX_PHOTOS + '장'
-        : '폰에서 알맞게 줄여 올리고, 드라이브 ‘뽀송이 일기 사진’ 폴더에 보관해요.';
+        ? state.photos.length + '개 골랐어요 · 최대 ' + MAX_PHOTOS + '개'
+        : '사진은 폰에 맞게 줄여서, 영상은 10초·25MB 이하 그대로 드라이브 ‘뽀송이 일기 사진’ 폴더에 보관해요.';
     }
+  }
+
+  /* 고른 사진·영상 한 칸 — 올리기 전 영상은 아직 썸네일이 없어 ▶ 와 길이로 보여 준다 */
+  function photoCellHtml(photo, index) {
+    var remove = '<button type="button" class="photo-remove" onclick="PP.removePhoto(' + index + ')" aria-label="사진 빼기">✕</button>';
+    if (isVideoPhoto(photo)) {
+      if (photo.fileId) {
+        return '<div class="photo-cell video-cell">' +
+          '<img src="' + escapeHtml(photo.thumb || photoThumbUrl(photo.fileId)) + '" alt="고른 영상" ' +
+          'data-file-id="' + escapeHtml(photo.fileId) + '" onerror="PP.videoThumbFallback(this)">' +
+          '<span class="play-badge" aria-hidden="true">▶</span>' + remove + '</div>';
+      }
+      return '<div class="photo-cell video-cell">' +
+        '<div class="video-pending"><span class="play-badge" aria-hidden="true">▶</span>' +
+        '<b>' + escapeHtml(videoSecondsLabel(photo.duration)) + '</b></div>' + remove + '</div>';
+    }
+    var src = photo.dataUrl || photoCache[photo.fileId] || photo.url || photoPrimaryUrl(photo.fileId);
+    return '<div class="photo-cell">' +
+      '<img src="' + escapeHtml(src) + '" alt="고른 사진" ' +
+      'data-file-id="' + escapeHtml(photo.fileId || '') + '" onerror="PP.photoFallback(this)">' +
+      remove + '</div>';
   }
 
   function estimateBytes(dataUrl) {
@@ -1825,24 +2079,82 @@ var PP = (function () {
     for (var i = 0; i < (fileList ? fileList.length : 0); i++) files.push(fileList[i]);
     if (!files.length) return;
     var room = MAX_PHOTOS - state.photos.length;
-    if (room <= 0) { note('사진은 ' + MAX_PHOTOS + '장까지예요.', 'warn'); return; }
+    if (room <= 0) { note('사진·영상은 ' + MAX_PHOTOS + '개까지예요.', 'warn'); return; }
     if (files.length > room) {
       files = files.slice(0, room);
-      note('사진은 ' + MAX_PHOTOS + '장까지라 ' + room + '장만 담았어요.', 'warn');
+      note('사진·영상은 ' + MAX_PHOTOS + '개까지라 ' + room + '개만 담았어요.', 'warn');
     }
 
     var done = 0;
     files.forEach(function (file) {
-      compressImage(file, function (err, item) {
+      if (isVideoMime(file && file.type)) note('영상을 확인하는 중…');
+      addOneFile(file, function (err, item) {
         done++;
-        if (!err && item) state.photos.push(item);
-        if (err) note('사진 한 장을 읽지 못했어요.', 'err');
+        if (!err && item) {
+          state.photos.push(item);
+          if (isVideoPhoto(item)) note(videoSecondsLabel(item.duration) + '를 골랐어요 · 저장하면 그대로 올라가요.');
+        }
+        if (err) note(err.message || '파일을 읽지 못했어요.', 'err');
         renderPhotoEditor();
         if (done === files.length) {
           var input = $('photoInput');
           if (input) input.value = '';
         }
       });
+    });
+  }
+
+  function addOneFile(file, callback) {
+    if (isVideoMime(file && file.type)) { addVideoFile(file, callback); return; }
+    compressImage(file, callback);
+  }
+
+  /* 영상 길이 읽기 — <video> 메타데이터만 읽고 바로 정리한다 */
+  function readVideoMeta(file, callback) {
+    var url = '';
+    var done = false;
+    function finish(result) {
+      if (done) return;
+      done = true;
+      try { if (url && typeof URL !== 'undefined' && URL.revokeObjectURL) URL.revokeObjectURL(url); } catch (err) {}
+      callback(result);
+    }
+    var el;
+    try { el = document.createElement('video'); } catch (err) { el = null; }
+    if (!el) { finish({ ok: false, duration: 0 }); return; }
+    el.preload = 'metadata';
+    el.muted = true;
+    el.onloadedmetadata = function () {
+      finish({ ok: true, duration: Number(el.duration) });
+    };
+    el.onerror = function () { finish({ ok: false, duration: 0 }); };
+    try {
+      url = (typeof URL !== 'undefined' && URL.createObjectURL) ? URL.createObjectURL(file) : '';
+    } catch (err) { url = ''; }
+    if (!url) { finish({ ok: false, duration: 0 }); return; }
+    el.src = url;
+  }
+
+  /* 영상은 재압축하지 않고 base64 그대로 — 10초·25MB 이하만 */
+  function addVideoFile(file, callback) {
+    var problem = videoFileError(file);
+    if (problem) { callback(new Error(problem)); return; }
+    readVideoMeta(file, function (meta) {
+      var tooLong = videoDurationError(meta && meta.duration);
+      if (tooLong) { callback(new Error(tooLong)); return; }
+      var reader = new FileReader();
+      reader.onload = function () {
+        var dataUrl = String(reader.result || '');
+        var bytes = estimateBytes(dataUrl);
+        if (bytes > MAX_VIDEO_BYTES) { callback(new Error(VIDEO_BIG_MESSAGE)); return; }
+        callback(null, {
+          fileId: '', name: String(file.name || 'pposong'), kind: 'video',
+          mimeType: String(file.type || 'video/mp4'), dataUrl: dataUrl, size: bytes,
+          duration: (meta && isFinite(Number(meta.duration))) ? Number(meta.duration) : 0
+        });
+      };
+      reader.onerror = function () { callback(new Error('동영상을 읽지 못했어요. 다른 영상으로 골라 주세요.')); };
+      reader.readAsDataURL(file);
     });
   }
 
@@ -1923,20 +2235,24 @@ var PP = (function () {
     function uploadNext() {
       if (index >= pending.length) { saveToSheet(); return; }
       var photo = pending[index++];
-      setSaveBusy(true, '사진 저장 중 ' + index + '/' + pending.length);
-      callServer('uploadPhoto', [{ data: photo.dataUrl, mimeType: photo.mimeType || 'image/jpeg', name: photo.name || '뽀송이' }], function (res) {
+      setSaveBusy(true, (isVideoPhoto(photo) ? '영상 올리는 중 ' : '사진 저장 중 ') + index + '/' + pending.length);
+      callServer('uploadPhoto', [uploadArgs(photo)], function (res) {
         if (res && res.photo) {
-          photo.fileId = res.photo.fileId;
-          photo.url = res.photo.url;
-          photo.thumb = res.photo.thumb;
-          photo.mimeType = res.photo.mimeType;
+          var meta = normalizePhoto(res.photo) || {};
+          photo.fileId = meta.fileId || '';
+          photo.kind = meta.kind || (isVideoPhoto(photo) ? 'video' : 'image');
+          photo.mimeType = meta.mimeType || photo.mimeType;
+          photo.url = meta.url || photo.url;
+          photo.thumb = meta.thumb || photo.thumb;
+          photo.previewUrl = meta.previewUrl || '';
+          photo.downloadUrl = meta.downloadUrl || '';
           photo.dataUrl = '';
         }
         uploadNext();
       }, function (message) {
         state.busy = false;
         setSaveBusy(false);
-        note('사진을 올리지 못했어요: ' + message, 'err');
+        note((isVideoPhoto(photo) ? '영상을 올리지 못했어요: ' : '사진을 올리지 못했어요: ') + message, 'err');
       });
     }
 
@@ -1952,9 +2268,7 @@ var PP = (function () {
         memo: form.memo,
         summary: form.summary || '',
         weather: cleanWeather(form.weather),
-        photos: state.photos.filter(function (p) { return p.fileId; }).map(function (p) {
-          return { fileId: p.fileId, name: p.name || '' };
-        })
+        photos: state.photos.filter(function (p) { return p.fileId; }).map(photoMeta)
       };
       callServer('saveEntry', [payload], function (res) {
         if (res && res.entry) upsertEntry(res.entry);
@@ -2244,15 +2558,15 @@ var PP = (function () {
   }
 
   function demoEntries() {
-    function e(id, date, author, did, ate, went, memo, createdAt, summary, weather) {
+    function e(id, date, author, did, ate, went, memo, createdAt, summary, weather, photos) {
       return normalizeEntry({ id: id, date: date, author: author, did: did, ate: ate, went: went, memo: memo,
-        summary: summary || '', weather: weather || '', photos: [], createdAt: createdAt, updatedAt: createdAt });
+        summary: summary || '', weather: weather || '', photos: photos || [], createdAt: createdAt, updatedAt: createdAt });
     }
     var today = todayKey();
     var yesterday = shiftDay(today, -1);
     var twoDays = shiftDay(today, -3);
     return sortEntries([
-      e('demo1', today, '엄마', '아침에 뽀송이랑 동네 한 바퀴. 낙엽 밟는 소리에 꼬리를 계속 흔들었다.', '닭가슴살 100g, 고구마 반 개', '집 앞 산책로', '오늘은 유난히 폭신했다.', today + 'T20:10:00', '뽀송이랑 아침 산책, 낙엽 밟으며 꼬리 흔든 하루', '☀️ 맑음'),
+      e('demo1', today, '엄마', '아침에 뽀송이랑 동네 한 바퀴. 낙엽 밟는 소리에 꼬리를 계속 흔들었다.', '닭가슴살 100g, 고구마 반 개', '집 앞 산책로', '오늘은 유난히 폭신했다.', today + 'T20:10:00', '뽀송이랑 아침 산책, 낙엽 밟으며 꼬리 흔든 하루', '☀️ 맑음', [DEMO_VIDEO_PHOTO]),
       e('demo2', yesterday, '아빠', '주말이라 늦잠. 뽀송이가 세 번이나 얼굴을 핥아서 일어났다.', '아침은 토스트, 뽀송이는 사료', '근처 애견 카페 "멍멍"', '사장님이 간식을 두 번 줬다.', yesterday + 'T09:40:00', '뽀송이한테 얼굴 핥여서 일어난 늦잠 아침', '🌧️ 비'),
       e('demo3', twoDays, '엄마', '미용하고 왔다. 공처럼 동글동글해짐.', '연어구이', '미용실', '냄새 맡느라 정신없었음.', twoDays + 'T18:05:00', '미용하고 공처럼 동글동글해진 날', '')
     ]);
@@ -2284,6 +2598,25 @@ var PP = (function () {
     validateEntry: validateEntry,
     photoPrimaryUrl: photoPrimaryUrl,
     photoThumbUrl: photoThumbUrl,
+    /* 동영상 */
+    isVideoMime: isVideoMime,
+    isVideoPhoto: isVideoPhoto,
+    normalizePhoto: normalizePhoto,
+    videoFileError: videoFileError,
+    videoDurationError: videoDurationError,
+    videoSecondsLabel: videoSecondsLabel,
+    videoPreviewUrl: videoPreviewUrl,
+    videoDownloadUrl: videoDownloadUrl,
+    uploadArgs: uploadArgs,
+    photoMeta: photoMeta,
+    renderVideoModal: renderVideoModal,
+    openVideoById: openVideoById,
+    closeVideo: closeVideo,
+    videoThumbFallback: videoThumbFallback,
+    photoCellHtml: photoCellHtml,
+    MAX_VIDEO_BYTES: MAX_VIDEO_BYTES,
+    MAX_VIDEO_SECONDS: MAX_VIDEO_SECONDS,
+    VIDEO_MIMES: VIDEO_MIMES,
     parseNames: parseNames,
     /* 한줄요약 */
     clipSummary: clipSummary,
