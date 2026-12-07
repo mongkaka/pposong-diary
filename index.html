@@ -1877,7 +1877,8 @@ var PP = (function () {
   function base64ToBytes(value) {
     var text = String(value == null ? '' : value);
     if (/^data:/i.test(text) && text.indexOf(',') >= 0) text = text.slice(text.indexOf(',') + 1);
-    text = text.replace(/[^A-Za-z0-9+/]/g, '');
+    /* 영상 한도(15MB)면 base64 가 20MB 라, 지울 게 없으면 복사하지 않는다 */
+    if (/[^A-Za-z0-9+/]/.test(text)) text = text.replace(/[^A-Za-z0-9+/]/g, '');
     var index = base64Index();
     var bytes = new Uint8Array(Math.floor(text.length * 3 / 4));
     var buffer = 0, bits = 0, pos = 0, v;
