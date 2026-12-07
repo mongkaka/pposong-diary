@@ -15,9 +15,13 @@
 
 사진은 드라이브에 저장되고, 앱에서는 `lh3` → 드라이브 썸네일 → 서버 `getPhoto` 순서로 불러와 어떤 브라우저에서도 보이게 합니다.
 
-**짧은 영상(10초 · 25MB 이하)** 은 줄이지 않고 그대로 드라이브에 올리고, 타임라인 카드에 첫 장면 + ▶ 뱃지로 보여 줍니다. 카드를 누르면 **폰 기본 플레이어(`<video>`, `controls playsinline autoplay`)** 로 원본을 바로 재생하고(하단 얇은 바만 떠서 영상을 가리지 않음), 재생이 안 될 때만 **구글 드라이브 미리보기 iframe** 으로 바꿔 세로 공간을 넓혀(`70vh`, 최대 560px) 재생합니다. 그때만 드라이브 변환 안내가 보입니다. 영상은 백엔드 `v2.3-video` 이상(`uploadPhoto` 가 `video/mp4`·`video/quicktime`·`video/webm`·`video/3gpp`·`video/x-m4v` 허용, `kind`·`previewUrl`·`downloadUrl`·`thumb` 반환)이 필요합니다.
+**짧은 영상(10초 · 25MB 이하)** 은 줄이지 않고 그대로 드라이브에 올리고, 타임라인 카드에 첫 장면 + ▶ 뱃지로 보여 줍니다. 카드를 누르면 “영상 불러오는 중 …” 안내 뒤에 백엔드 `getVideo` 로 영상을 받아 **Blob(`URL.createObjectURL`)** 으로 만들어 **폰 기본 플레이어(`<video>`, `controls playsinline autoplay`)** 로 재생합니다(드라이브 `attachment` 헤더·CORS 문제를 피해 하단 얇은 바만 뜸). 닫거나 다른 영상을 열면 `revokeObjectURL` 로 Blob 을 해제합니다. 영상을 못 받거나(구버전 백엔드 · `too_large` 15MB 초과 · 네트워크 오류), `<video>` 가 재생되지 않을 때만 **구글 드라이브 미리보기 iframe** 으로 바꿔 세로 공간을 넓혀(`70vh`, 최대 560px) 재생합니다. 영상은 백엔드 `v2.4-getvideo` 이상(`getVideo(fileId)` → `{ ok, fileId, mimeType, size, base64 }`, `uploadPhoto` 25MB·5형식 허용)이 필요합니다.
 
 `?demo=1` 로 열면 저장되지 않는 미리보기 모드로, 5초 샘플 영상 카드까지 눌러 볼 수 있습니다(샘플은 `demo/pposong-demo.mp4`). `&fallback=1` 을 붙이면 영상 모달을 처음부터 드라이브 iframe 모드로 열어 볼 수 있습니다(확인용).
+
+## 새 버전 새로고침
+
+설정 탭에 **지금 버전(v8)** 이 보이고, **`앱 최신 버전 새로고침`** 버튼을 누르면 서비스워커 업데이트(`reg.update()`) → 캐시 비우기(`caches.keys()` → `caches.delete()`) → `location.reload()` 로 최신 화면을 엽니다. 서비스워커·캐시를 못 쓰는 환경에서는 그냥 새로 열립니다.
 
 ## 잠금
 

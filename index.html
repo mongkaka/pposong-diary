@@ -318,6 +318,19 @@ input,textarea{font:inherit;color:inherit}
 }
 .video-frame.fallback{height:min(70vh,560px)}
 .video-frame iframe{width:100%;height:100%;border:0;display:block}
+.video-frame.loading{height:min(60vh,480px)}
+.video-loading{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  color:#f4e7dc;font-size:12.5px;font-weight:800;text-align:center;
+}
+.video-loading img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;opacity:.26}
+.video-loading b,.video-loading span{position:relative}
+.video-loading-sub{font-size:10.5px;font-weight:600;color:#cdbfb4}
+.video-spinner{
+  width:26px;height:26px;border-radius:50%;border:3px solid rgba(255,255,255,.22);border-top-color:#f8d9c8;
+  animation:videoSpin .8s linear infinite;
+}
+@keyframes videoSpin{to{transform:rotate(360deg)}}
 .video-note{margin:0;font-size:10.5px;line-height:1.4;color:var(--muted)}
 .video-actions{display:flex;gap:8px}
 .video-actions a{
@@ -738,6 +751,14 @@ input,textarea{font:inherit;color:inherit}
         </ol>
       </div>
 
+      <div class="card">
+        <h3>🔄 앱 버전</h3>
+        <p>가끔 새 버전이 나와요. 아래 버튼을 누르면 저장된 화면 캐시를 지우고 최신 화면으로 다시 열어요.</p>
+        <div class="kv"><span>지금 버전</span><b id="appVersion">v8</b></div>
+        <button class="ghost-btn" id="refreshAppBtn" onclick="PP.refreshApp()">앱 최신 버전 새로고침</button>
+        <div class="status" id="refreshStatus"></div>
+      </div>
+
       <p class="foot-note">뽀송이 일기 · 우리 둘만의 작은 기록 🐶</p>
     </section>
   </main>
@@ -836,6 +857,9 @@ var PP = (function () {
   /* ?demo=1&fallback=1 — 검증용: 영상 모달을 드라이브 iframe 모드로 바로 열어 본다 */
   var FORCE_FALLBACK = false;
   try { FORCE_FALLBACK = /(^|[?&])fallback=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { FORCE_FALLBACK = false; }
+
+  /* 화면 버전 — 설정 탭에 보여 주고, sw.js 의 CACHE_NAME 과 함께 올린다 */
+  var APP_VERSION = 'v8';
 
   /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
   var DEMO_VIDEO_PHOTO = {
@@ -1828,9 +1852,66 @@ var PP = (function () {
       '<span class="play-badge" aria-hidden="true">▶</span></button>';
   }
 
-  /* 영상 재생 모달 — 먼저 폰 기본 플레이어(<video>)로 재생하고,
-     재생이 안 되면(에러) 구글 드라이브 미리보기 iframe 으로 바꾼다. */
+  /* 영상 재생 모달 — 백엔드 getVideo 로 받은 영상 바이트를 Blob 으로 만들어
+     폰 기본 플레이어(<video>)로 재생한다. 받지 못하면(구버전 백엔드 · 15MB 초과 ·
+     네트워크 오류) 또는 <video> 가 못 열면 구글 드라이브 미리보기 iframe 으로 넘긴다.
+     드라이브 uc?export=download 는 attachment 헤더 때문에 모바일 <video> 가 재생하지 못해
+     Blob 으로 받아 재생하는 것이 이 방식의 목적이다. */
   var VIDEO_NOTE = '방금 올린 영상은 드라이브에서 준비하는 데 잠깐 걸릴 수 있어요. 검은 화면이면 조금 뒤에 다시 열어 주세요.';
+  var VIDEO_TOO_LARGE_NOTE = '영상이 15MB를 넘어 드라이브 미리보기로 열었어요. 검은 화면이면 조금 뒤에 다시 열어 주세요.';
+  var VIDEO_FAIL_NOTE = '영상을 바로 불러오지 못해 드라이브 미리보기로 열었어요.';
+
+  /* Blob 주소는 한 번에 하나 — 닫거나 다른 영상을 열 때 반드시 해제한다 */
+  var videoBlobUrl = '';
+  var videoRequestSeq = 0;
+
+  /* base64 → Uint8Array (data URI 머리·줄바꿈·패딩은 알아서 걷어낸다) */
+  var B64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  var B64_INDEX = null;
+  function base64Index() {
+    if (B64_INDEX) return B64_INDEX;
+    B64_INDEX = {};
+    for (var i = 0; i < B64_CHARS.length; i++) B64_INDEX[B64_CHARS.charAt(i)] = i;
+    return B64_INDEX;
+  }
+  function base64ToBytes(value) {
+    var text = String(value == null ? '' : value);
+    if (/^data:/i.test(text) && text.indexOf(',') >= 0) text = text.slice(text.indexOf(',') + 1);
+    text = text.replace(/[^A-Za-z0-9+/]/g, '');
+    var index = base64Index();
+    var bytes = new Uint8Array(Math.floor(text.length * 3 / 4));
+    var buffer = 0, bits = 0, pos = 0, v;
+    for (var i = 0; i < text.length; i++) {
+      v = index[text.charAt(i)];
+      if (v === undefined) continue;
+      buffer = (buffer << 6) | v;
+      bits += 6;
+      if (bits >= 8) { bits -= 8; bytes[pos++] = (buffer >> bits) & 255; }
+    }
+    return pos === bytes.length ? bytes : bytes.subarray(0, pos);
+  }
+
+  /* base64 · mimeType → 재생할 Blob 주소. 만들지 못하면 null */
+  function videoBlobFrom(base64, mimeType) {
+    var bytes = base64ToBytes(base64);
+    if (!bytes || !bytes.length) return null;
+    var mime = String(mimeType || '') || 'video/mp4';
+    if (!/^video\//i.test(mime)) mime = 'video/mp4';
+    if (typeof Blob === 'undefined') return null;
+    var url = '';
+    try {
+      url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+    } catch (err) { return null; }
+    return url ? { url: url, bytes: bytes.length, mimeType: mime } : null;
+  }
+
+  function releaseVideoBlob() {
+    var url = videoBlobUrl;
+    videoBlobUrl = '';
+    if (!url) return false;
+    try { if (typeof URL !== 'undefined' && URL.revokeObjectURL) URL.revokeObjectURL(url); } catch (err) {}
+    return true;
+  }
 
   function videoIframeHtml(preview) {
     return '<iframe src="' + escapeHtml(preview) + '" title="뽀송이 영상" ' +
@@ -1842,8 +1923,10 @@ var PP = (function () {
     var preview = String(photo.previewUrl || '') || videoPreviewUrl(photo.fileId);
     var download = String(photo.downloadUrl || '') || videoDownloadUrl(photo.fileId);
     var thumb = String(photo.thumb || '') || photoThumbUrl(photo.fileId);
-    var direct = String(photo.playUrl || '') || download;   /* 폰이 바로 재생할 주소(원본) */
+    var direct = String(photo.playUrl || '') || download;   /* 폰이 바로 재생할 주소(Blob 또는 원본) */
     var iframeMode = !!photo.forceIframe;
+    var blobMode = !iframeMode && !!photo.blobUrl;
+    var noteText = String(photo.noteText || '') || VIDEO_NOTE;
     var player = iframeMode ? videoIframeHtml(preview) :
       '<video class="video-player" src="' + escapeHtml(direct) + '" poster="' + escapeHtml(thumb) + '" ' +
       'controls playsinline autoplay preload="metadata" ' +
@@ -1852,13 +1935,27 @@ var PP = (function () {
       '<div class="video-modal-head"><b>🎬 뽀송이 영상</b>' +
       '<button type="button" class="video-close" onclick="PP.closeVideo()" aria-label="닫기">✕</button></div>' +
       '<div class="video-frame' + (iframeMode ? ' fallback' : '') + '" id="videoFrame" ' +
-      'data-mode="' + (iframeMode ? 'iframe' : 'native') + '">' + player + '</div>' +
-      '<p class="video-note" id="videoNote"' + (iframeMode ? '' : ' hidden') + '>' + VIDEO_NOTE + '</p>' +
+      'data-mode="' + (iframeMode ? 'iframe' : (blobMode ? 'blob' : 'native')) + '">' + player + '</div>' +
+      '<p class="video-note" id="videoNote"' + (iframeMode ? '' : ' hidden') + '>' + noteText + '</p>' +
       '<div class="video-actions">' +
       '<a href="' + escapeHtml(preview) + '" target="_blank" rel="noopener">드라이브에서 열기</a>' +
       '<a href="' + escapeHtml(download) + '" target="_blank" rel="noopener">원본 내려받기</a>' +
       '</div>' +
       '</div>';
+  }
+
+  /* 영상을 받아 오는 동안 보여 주는 화면 (썸네일을 흐리게 깔고 안내) */
+  function renderVideoLoading(photo) {
+    photo = photo || {};
+    var thumb = String(photo.thumb || '') || (photo.fileId ? photoThumbUrl(photo.fileId) : '');
+    return '<div class="video-modal-card">' +
+      '<div class="video-modal-head"><b>🎬 뽀송이 영상</b>' +
+      '<button type="button" class="video-close" onclick="PP.closeVideo()" aria-label="닫기">✕</button></div>' +
+      '<div class="video-frame loading" id="videoFrame" data-mode="loading">' +
+      (thumb ? '<img src="' + escapeHtml(thumb) + '" alt="" aria-hidden="true">' : '') +
+      '<div class="video-loading"><span class="video-spinner" aria-hidden="true"></span>' +
+      '<b>영상 불러오는 중…</b><span class="video-loading-sub">잠깐만 기다려 주세요</span></div>' +
+      '</div></div>';
   }
 
   /* <video> 가 못 열면 드라이브 미리보기로 — 이때만 안내 문구를 보이고 세로 공간을 넓힌다 */
@@ -1869,11 +1966,24 @@ var PP = (function () {
     try { preview = el && el.getAttribute ? String(el.getAttribute('data-preview') || '') : ''; } catch (err) { preview = ''; }
     if (!preview) return;
     try { if (el && el.pause) el.pause(); } catch (err) {}
+    releaseVideoBlob();
     frame.setAttribute('data-mode', 'iframe');
     frame.className = 'video-frame fallback';
     frame.innerHTML = videoIframeHtml(preview);
     var note = $('videoNote');
     if (note) note.hidden = false;
+  }
+
+  /* 영상을 못 받았을 때 — 드라이브 미리보기 iframe 으로 넘긴다 */
+  function showVideoFallback(photo, reason) {
+    var shown = {};
+    photo = photo || {};
+    for (var key in photo) { if (Object.prototype.hasOwnProperty.call(photo, key)) shown[key] = photo[key]; }
+    releaseVideoBlob();
+    shown.forceIframe = true;
+    shown.noteText = (reason === 'too_large') ? VIDEO_TOO_LARGE_NOTE : VIDEO_FAIL_NOTE;
+    var body = $('videoModalBody');
+    if (body) body.innerHTML = renderVideoModal(shown);
   }
 
   /* 모달 바깥을 누르면 닫기 */
@@ -1883,19 +1993,46 @@ var PP = (function () {
     if (event.target === modal) closeVideo();
   }
 
+  /* 영상 모달 열기 — 먼저 getVideo 로 Blob 을 받아 재생하고, 못 받으면 드라이브 iframe.
+     미리보기(?demo=1)·검증용(&fallback=1)은 서버 없이 바로 연다. */
   function openVideo(photo) {
     if (!photo) return;
     var modal = $('videoModal');
     var body = $('videoModalBody');
     if (!modal || !body) return;
-    var shown = photo;
-    if (state.forceFallback && state.demo) {
-      shown = {};
-      for (var key in photo) { if (Object.prototype.hasOwnProperty.call(photo, key)) shown[key] = photo[key]; }
-      shown.forceIframe = true;
+
+    /* 이전 영상(Blob·iframe)은 먼저 정리한다 — 이때 올라간 번호로 늦게 온 응답은 무시된다 */
+    closeVideo();
+
+    var shown = {};
+    for (var key in photo) { if (Object.prototype.hasOwnProperty.call(photo, key)) shown[key] = photo[key]; }
+    if (state.forceFallback && state.demo) shown.forceIframe = true;
+
+    if (shown.forceIframe || state.demo || !shown.fileId) {
+      body.innerHTML = renderVideoModal(shown);
+      modal.hidden = false;
+      return;
     }
-    body.innerHTML = renderVideoModal(shown);
+
+    var seq = videoRequestSeq;
+    var fileId = String(shown.fileId);
+    body.innerHTML = renderVideoLoading(shown);
     modal.hidden = false;
+
+    callServer('getVideo', [fileId], function (res) {
+      if (seq !== videoRequestSeq) return;                 /* 그 사이 닫았거나 다른 영상을 열었다 */
+      var made = (res && res.ok && res.base64)
+        ? videoBlobFrom(res.base64, res.mimeType || shown.mimeType) : null;
+      if (!made) { showVideoFallback(shown, res && res.code === 'too_large' ? 'too_large' : ''); return; }
+      videoBlobUrl = made.url;
+      shown.playUrl = made.url;
+      shown.blobUrl = made.url;
+      shown.mimeType = made.mimeType;
+      body.innerHTML = renderVideoModal(shown);
+    }, function (message, code) {
+      if (seq !== videoRequestSeq) return;
+      showVideoFallback(shown, code === 'too_large' ? 'too_large' : '');
+    });
   }
 
   function findPhoto(fileId) {
@@ -1917,10 +2054,12 @@ var PP = (function () {
   }
 
   function closeVideo() {
+    videoRequestSeq++;                       /* 진행 중인 getVideo 응답은 이제 무시 */
+    releaseVideoBlob();                      /* Blob 메모리 해제 */
     var modal = $('videoModal');
     if (modal) modal.hidden = true;
     var body = $('videoModalBody');
-    if (body) body.innerHTML = '';   /* 닫으면 iframe 도 함께 내려 재생을 멈춘다 */
+    if (body) body.innerHTML = '';   /* 닫으면 iframe·video 도 함께 내려 재생을 멈춘다 */
   }
 
   /* 영상 썸네일이 안 뜨면 깔끔한 플레이스홀더로 (영상 바이트는 <img> 로 못 그린다) */
@@ -2545,6 +2684,38 @@ var PP = (function () {
     }
   }
 
+  /* 설정 탭의 ‘앱 최신 버전 새로고침’ — 서비스워커 업데이트 → 캐시 비우기 → 새로 열기.
+     서비스워커·캐시를 못 쓰는 환경에서도 그냥 새로 열기(location.reload)로 넘어간다. */
+  function refreshApp() {
+    setText('refreshStatus', '새 버전을 확인하는 중…');
+    var tasks = [];
+    var reload = function () {
+      setText('refreshStatus', '새로 여는 중…');
+      try { if (typeof location !== 'undefined' && location.reload) { location.reload(); return; } } catch (err) {}
+      try { if (typeof location !== 'undefined' && location.assign) location.assign(location.href); } catch (err) {}
+    };
+    var go = function () { Promise.resolve().then(reload); };
+    try {
+      if (typeof navigator !== 'undefined' && navigator.serviceWorker && navigator.serviceWorker.getRegistration) {
+        tasks.push(navigator.serviceWorker.getRegistration().then(function (reg) {
+          if (!reg || !reg.update) return null;
+          try { return reg.update(); } catch (err) { return null; }
+        }).catch(function () {}));
+      }
+    } catch (err) {}
+    try {
+      if (typeof caches !== 'undefined' && caches && caches.keys) {
+        tasks.push(caches.keys().then(function (keys) {
+          return Promise.all((keys || []).map(function (name) { return caches.delete(name); }));
+        }).catch(function () {}));
+      }
+    } catch (err) {}
+    if (!tasks.length) { go(); return; }
+    Promise.all(tasks).then(go, go);
+    /* 서비스워커가 응답하지 않아도 멈추지 않게 */
+    try { setTimeout(reload, 4000); } catch (err) {}
+  }
+
   function updateFirstRunHints() {
     var hint = $('firstHint');
     if (hint) hint.hidden = !!state.url;
@@ -2570,6 +2741,8 @@ var PP = (function () {
 
     renderPin();
     updateFirstRunHints();
+    var verEl = $('appVersion');
+    if (verEl) verEl.textContent = APP_VERSION;
 
     if (state.demo) {
       state.entries = demoEntries();
@@ -2680,11 +2853,19 @@ var PP = (function () {
     uploadArgs: uploadArgs,
     photoMeta: photoMeta,
     renderVideoModal: renderVideoModal,
+    renderVideoLoading: renderVideoLoading,
+    base64ToBytes: base64ToBytes,
+    videoBlobFrom: videoBlobFrom,
+    releaseVideoBlob: releaseVideoBlob,
+    showVideoFallback: showVideoFallback,
     videoIframeHtml: videoIframeHtml,
     videoPlayerFallback: videoPlayerFallback,
     videoBackdropClose: videoBackdropClose,
     openVideoById: openVideoById,
+    openVideo: openVideo,
     closeVideo: closeVideo,
+    refreshApp: refreshApp,
+    APP_VERSION: APP_VERSION,
     videoThumbFallback: videoThumbFallback,
     photoCellHtml: photoCellHtml,
     MAX_VIDEO_BYTES: MAX_VIDEO_BYTES,
