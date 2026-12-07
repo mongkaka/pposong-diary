@@ -302,26 +302,29 @@ input,textarea{font:inherit;color:inherit}
 .video-modal{background:rgba(28,20,15,.74)}
 .video-modal .video-shell{width:100%;max-width:520px}
 .video-modal-card{
-  display:flex;flex-direction:column;gap:12px;max-height:calc(100vh - 28px);overflow-y:auto;
-  background:var(--card);border-radius:22px;padding:14px;box-shadow:0 24px 50px rgba(0,0,0,.35);
+  display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 20px);overflow-y:auto;
+  background:var(--card);border-radius:22px;padding:12px;box-shadow:0 24px 50px rgba(0,0,0,.35);
 }
-.video-modal-head{display:flex;align-items:center;justify-content:space-between;font-size:15px}
+.video-modal-head{display:flex;align-items:center;justify-content:space-between;font-size:14.5px}
 .video-close{
-  width:32px;height:32px;border-radius:50%;background:var(--cream);border:1px solid var(--line);
+  width:30px;height:30px;border-radius:50%;background:var(--cream);border:1px solid var(--line);
   color:var(--ink-soft);font-size:13px;display:grid;place-items:center;
 }
 .video-frame{
-  position:relative;width:100%;height:min(56vh,520px);border-radius:16px;overflow:hidden;background:#120d0a;
+  position:relative;width:100%;border-radius:14px;overflow:hidden;background:#120d0a;
 }
+.video-frame video{
+  width:100%;height:auto;max-height:70vh;display:block;background:#0d0908;object-fit:contain;
+}
+.video-frame.fallback{height:min(70vh,560px)}
 .video-frame iframe{width:100%;height:100%;border:0;display:block}
-.video-note{margin:0;font-size:11.5px;line-height:1.5;color:var(--muted)}
+.video-note{margin:0;font-size:10.5px;line-height:1.4;color:var(--muted)}
 .video-actions{display:flex;gap:8px}
 .video-actions a{
-  flex:1;text-align:center;padding:11px 8px;border-radius:13px;text-decoration:none;
+  flex:1;text-align:center;padding:9px 6px;border-radius:12px;text-decoration:none;
   background:var(--butter-soft);border:1px solid var(--line-strong);color:var(--peach-deep);
-  font-size:12.5px;font-weight:800;
+  font-size:12px;font-weight:800;
 }
-.video-modal-card .ghost-btn{padding:12px;font-size:13px;border-radius:13px}
 .empty{
   text-align:center;padding:36px 20px;color:var(--muted);font-size:14px;
   background:var(--card);border:1px dashed var(--line-strong);border-radius:var(--radius);
@@ -780,7 +783,8 @@ input,textarea{font:inherit;color:inherit}
 </div>
 
 <!-- 동영상 재생 (구글 드라이브 미리보기) -->
-<div class="modal video-modal" id="videoModal" hidden role="dialog" aria-modal="true" aria-label="동영상 재생">
+<div class="modal video-modal" id="videoModal" hidden role="dialog" aria-modal="true" aria-label="동영상 재생"
+     onclick="PP.videoBackdropClose(event)">
   <div class="video-shell" id="videoModalBody"></div>
 </div>
 
@@ -829,6 +833,9 @@ var PP = (function () {
     '</svg>');
   var DEMO = false;
   try { DEMO = /(^|[?&])demo=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { DEMO = false; }
+  /* ?demo=1&fallback=1 — 검증용: 영상 모달을 드라이브 iframe 모드로 바로 열어 본다 */
+  var FORCE_FALLBACK = false;
+  try { FORCE_FALLBACK = /(^|[?&])fallback=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { FORCE_FALLBACK = false; }
 
   /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
   var DEMO_VIDEO_PHOTO = {
@@ -862,6 +869,7 @@ var PP = (function () {
     ready: false,
     summarizing: false,
     demo: DEMO,
+    forceFallback: DEMO && FORCE_FALLBACK,
     pendingPhoto: [],
     pendingEntry: null
   };
@@ -1820,23 +1828,59 @@ var PP = (function () {
       '<span class="play-badge" aria-hidden="true">▶</span></button>';
   }
 
-  /* 영상 재생 모달 — 구글 드라이브 미리보기(previewUrl) iframe */
+  /* 영상 재생 모달 — 먼저 폰 기본 플레이어(<video>)로 재생하고,
+     재생이 안 되면(에러) 구글 드라이브 미리보기 iframe 으로 바꾼다. */
+  var VIDEO_NOTE = '방금 올린 영상은 드라이브에서 준비하는 데 잠깐 걸릴 수 있어요. 검은 화면이면 조금 뒤에 다시 열어 주세요.';
+
+  function videoIframeHtml(preview) {
+    return '<iframe src="' + escapeHtml(preview) + '" title="뽀송이 영상" ' +
+      'allow="autoplay; encrypted-media; fullscreen" allowfullscreen loading="lazy"></iframe>';
+  }
+
   function renderVideoModal(photo) {
     photo = photo || {};
     var preview = String(photo.previewUrl || '') || videoPreviewUrl(photo.fileId);
     var download = String(photo.downloadUrl || '') || videoDownloadUrl(photo.fileId);
+    var thumb = String(photo.thumb || '') || photoThumbUrl(photo.fileId);
+    var direct = String(photo.playUrl || '') || download;   /* 폰이 바로 재생할 주소(원본) */
+    var iframeMode = !!photo.forceIframe;
+    var player = iframeMode ? videoIframeHtml(preview) :
+      '<video class="video-player" src="' + escapeHtml(direct) + '" poster="' + escapeHtml(thumb) + '" ' +
+      'controls playsinline autoplay preload="metadata" ' +
+      'data-preview="' + escapeHtml(preview) + '" onerror="PP.videoPlayerFallback(this)"></video>';
     return '<div class="video-modal-card">' +
       '<div class="video-modal-head"><b>🎬 뽀송이 영상</b>' +
       '<button type="button" class="video-close" onclick="PP.closeVideo()" aria-label="닫기">✕</button></div>' +
-      '<div class="video-frame"><iframe src="' + escapeHtml(preview) + '" title="뽀송이 영상" ' +
-      'allow="autoplay; encrypted-media; fullscreen" allowfullscreen loading="lazy"></iframe></div>' +
-      '<p class="video-note">방금 올린 영상은 드라이브에서 준비하는 데 잠깐 걸릴 수 있어요. 검은 화면이면 조금 뒤에 다시 열어 주세요.</p>' +
+      '<div class="video-frame' + (iframeMode ? ' fallback' : '') + '" id="videoFrame" ' +
+      'data-mode="' + (iframeMode ? 'iframe' : 'native') + '">' + player + '</div>' +
+      '<p class="video-note" id="videoNote"' + (iframeMode ? '' : ' hidden') + '>' + VIDEO_NOTE + '</p>' +
       '<div class="video-actions">' +
       '<a href="' + escapeHtml(preview) + '" target="_blank" rel="noopener">드라이브에서 열기</a>' +
       '<a href="' + escapeHtml(download) + '" target="_blank" rel="noopener">원본 내려받기</a>' +
       '</div>' +
-      '<button type="button" class="ghost-btn wide" onclick="PP.closeVideo()">닫기</button>' +
       '</div>';
+  }
+
+  /* <video> 가 못 열면 드라이브 미리보기로 — 이때만 안내 문구를 보이고 세로 공간을 넓힌다 */
+  function videoPlayerFallback(el) {
+    var frame = $('videoFrame');
+    if (!frame || frame.getAttribute('data-mode') === 'iframe') return;
+    var preview = '';
+    try { preview = el && el.getAttribute ? String(el.getAttribute('data-preview') || '') : ''; } catch (err) { preview = ''; }
+    if (!preview) return;
+    try { if (el && el.pause) el.pause(); } catch (err) {}
+    frame.setAttribute('data-mode', 'iframe');
+    frame.className = 'video-frame fallback';
+    frame.innerHTML = videoIframeHtml(preview);
+    var note = $('videoNote');
+    if (note) note.hidden = false;
+  }
+
+  /* 모달 바깥을 누르면 닫기 */
+  function videoBackdropClose(event) {
+    var modal = $('videoModal');
+    if (!modal || !event) return;
+    if (event.target === modal) closeVideo();
   }
 
   function openVideo(photo) {
@@ -1844,7 +1888,13 @@ var PP = (function () {
     var modal = $('videoModal');
     var body = $('videoModalBody');
     if (!modal || !body) return;
-    body.innerHTML = renderVideoModal(photo);
+    var shown = photo;
+    if (state.forceFallback && state.demo) {
+      shown = {};
+      for (var key in photo) { if (Object.prototype.hasOwnProperty.call(photo, key)) shown[key] = photo[key]; }
+      shown.forceIframe = true;
+    }
+    body.innerHTML = renderVideoModal(shown);
     modal.hidden = false;
   }
 
@@ -2630,6 +2680,9 @@ var PP = (function () {
     uploadArgs: uploadArgs,
     photoMeta: photoMeta,
     renderVideoModal: renderVideoModal,
+    videoIframeHtml: videoIframeHtml,
+    videoPlayerFallback: videoPlayerFallback,
+    videoBackdropClose: videoBackdropClose,
     openVideoById: openVideoById,
     closeVideo: closeVideo,
     videoThumbFallback: videoThumbFallback,

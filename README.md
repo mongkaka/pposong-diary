@@ -15,9 +15,9 @@
 
 사진은 드라이브에 저장되고, 앱에서는 `lh3` → 드라이브 썸네일 → 서버 `getPhoto` 순서로 불러와 어떤 브라우저에서도 보이게 합니다.
 
-**짧은 영상(10초 · 25MB 이하)** 은 줄이지 않고 그대로 드라이브에 올리고, 타임라인 카드에 첫 장면 + ▶ 뱃지로 보여 주다가 누르면 구글 드라이브 미리보기로 재생합니다. 영상은 백엔드 `v2.3-video` 이상(`uploadPhoto` 가 `video/mp4`·`video/quicktime`·`video/webm`·`video/3gpp`·`video/x-m4v` 허용, `kind`·`previewUrl`·`downloadUrl`·`thumb` 반환)이 필요합니다.
+**짧은 영상(10초 · 25MB 이하)** 은 줄이지 않고 그대로 드라이브에 올리고, 타임라인 카드에 첫 장면 + ▶ 뱃지로 보여 줍니다. 카드를 누르면 **폰 기본 플레이어(`<video>`, `controls playsinline autoplay`)** 로 원본을 바로 재생하고(하단 얇은 바만 떠서 영상을 가리지 않음), 재생이 안 될 때만 **구글 드라이브 미리보기 iframe** 으로 바꿔 세로 공간을 넓혀(`70vh`, 최대 560px) 재생합니다. 그때만 드라이브 변환 안내가 보입니다. 영상은 백엔드 `v2.3-video` 이상(`uploadPhoto` 가 `video/mp4`·`video/quicktime`·`video/webm`·`video/3gpp`·`video/x-m4v` 허용, `kind`·`previewUrl`·`downloadUrl`·`thumb` 반환)이 필요합니다.
 
-`?demo=1` 로 열면 저장되지 않는 미리보기 모드로, 5초 샘플 영상 카드까지 눌러 볼 수 있습니다(샘플은 `demo/pposong-demo.mp4`).
+`?demo=1` 로 열면 저장되지 않는 미리보기 모드로, 5초 샘플 영상 카드까지 눌러 볼 수 있습니다(샘플은 `demo/pposong-demo.mp4`). `&fallback=1` 을 붙이면 영상 모달을 처음부터 드라이브 iframe 모드로 열어 볼 수 있습니다(확인용).
 
 ## 잠금
 
