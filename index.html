@@ -754,7 +754,7 @@ input,textarea{font:inherit;color:inherit}
       <div class="card">
         <h3>🔄 앱 버전</h3>
         <p>가끔 새 버전이 나와요. 아래 버튼을 누르면 저장된 화면 캐시를 지우고 최신 화면으로 다시 열어요.</p>
-        <div class="kv"><span>지금 버전</span><b id="appVersion">v8</b></div>
+        <div class="kv"><span>지금 버전</span><b id="appVersion">v9</b></div>
         <button class="ghost-btn" id="refreshAppBtn" onclick="PP.refreshApp()">앱 최신 버전 새로고침</button>
         <div class="status" id="refreshStatus"></div>
       </div>
@@ -859,7 +859,7 @@ var PP = (function () {
   try { FORCE_FALLBACK = /(^|[?&])fallback=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { FORCE_FALLBACK = false; }
 
   /* 화면 버전 — 설정 탭에 보여 주고, sw.js 의 CACHE_NAME 과 함께 올린다 */
-  var APP_VERSION = 'v8';
+  var APP_VERSION = 'v9';
 
   /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
   var DEMO_VIDEO_PHOTO = {
@@ -1695,6 +1695,7 @@ var PP = (function () {
       persistEntries();
       markOnline(true);
       renderAll();
+      prefetchVideos(state.entries);      /* 최근 영상 3개를 뒤에서 미리 받아 둔다 (조용히) */
     }, function () {
       markOnline(false);
     });
@@ -1892,18 +1893,388 @@ var PP = (function () {
     return pos === bytes.length ? bytes : bytes.subarray(0, pos);
   }
 
+  /* 영상 mimeType 정리 — 비었거나 영상이 아니면 video/mp4 */
+  function videoMimeOf(mimeType) {
+    var mime = String(mimeType || '') || 'video/mp4';
+    if (!/^video\//i.test(mime)) mime = 'video/mp4';
+    return mime;
+  }
+
   /* base64 · mimeType → 재생할 Blob 주소. 만들지 못하면 null */
   function videoBlobFrom(base64, mimeType) {
     var bytes = base64ToBytes(base64);
     if (!bytes || !bytes.length) return null;
-    var mime = String(mimeType || '') || 'video/mp4';
-    if (!/^video\//i.test(mime)) mime = 'video/mp4';
+    var mime = videoMimeOf(mimeType);
     if (typeof Blob === 'undefined') return null;
     var url = '';
     try {
       url = URL.createObjectURL(new Blob([bytes], { type: mime }));
     } catch (err) { return null; }
     return url ? { url: url, bytes: bytes.length, mimeType: mime } : null;
+  }
+
+  /* ───────────── 영상 캐시 (IndexedDB · 최근 5개 / 50MB LRU) ─────────────
+     한 번 받은 영상 Blob 을 브라우저에 저장해, 두 번째 재생부터는 getVideo 없이 바로 연다.
+     · 'videos' 스토어: fileId → { blob, mimeType, size }
+     · 'meta' 스토어: fileId → { mimeType, size, lastAccessedAt }  (Blob 을 읽지 않고 LRU 를 고르려고 따로 둔다)
+     IndexedDB 를 못 쓰면(시크릿 모드 · 저장 오류) 조용히 포기하고 예전처럼 매번 받아 재생한다. */
+  var VIDEO_CACHE_DB = 'pposong-video-cache';
+  var VIDEO_CACHE_VERSION = 1;
+  var VIDEO_CACHE_MAX_ITEMS = 5;
+  var VIDEO_CACHE_MAX_BYTES = 50 * 1024 * 1024;    /* 50MB */
+  var VIDEO_PREFETCH_MAX = 3;                      /* 목록을 그린 뒤 미리 받아 둘 최근 영상 수 */
+  var videoCacheOpening = null;
+  var videoInFlight = {};          /* fileId → { promise, waiters } — 같은 영상을 두 번 받지 않는다 */
+  var videoPrefetchQueue = [];
+  var videoPrefetchActive = false;
+  var videoPrefetchBusyId = '';        /* 지금 작업 중인 id — 같은 영상을 큐에 다시 넣지 않는다 */
+  var videoPrefetchCounts = { queued: 0, fetched: 0, skipped: 0, failed: 0 };
+
+  function nowMs() {
+    return (typeof Date !== 'undefined' && Date.now) ? Date.now() : new Date().getTime();
+  }
+
+  function storeExists(db, name) {
+    try {
+      var names = db && db.objectStoreNames;
+      if (!names) return false;
+      if (typeof names.contains === 'function') return !!names.contains(name);
+      if (typeof names.indexOf === 'function') return names.indexOf(name) >= 0;
+    } catch (err) {}
+    return false;
+  }
+
+  function makeStore(db, name) {
+    if (!db || !db.createObjectStore) return null;
+    if (storeExists(db, name)) return null;
+    try { return db.createObjectStore(name, { keyPath: 'fileId' }); } catch (err) { return null; }
+  }
+
+  /* IndexedDB 열기 — 한 번만 시도한다. 못 열면 null (캐시 없이 동작) */
+  function videoCacheOpen() {
+    if (videoCacheOpening) return videoCacheOpening;
+    videoCacheOpening = new Promise(function (resolve) {
+      var req = null;
+      try {
+        if (typeof indexedDB === 'undefined' || !indexedDB || typeof indexedDB.open !== 'function') { resolve(null); return; }
+        req = indexedDB.open(VIDEO_CACHE_DB, VIDEO_CACHE_VERSION);
+      } catch (err) { resolve(null); return; }
+      if (!req) { resolve(null); return; }
+      var done = false;
+      var settle = function (db) { if (done) return; done = true; resolve(db || null); };
+      req.onupgradeneeded = function () {
+        try {
+          var db = req.result;
+          makeStore(db, 'videos');
+          makeStore(db, 'meta');
+        } catch (err) {}
+      };
+      req.onsuccess = function () {
+        var db = req.result;
+        /* 스토어가 없으면(예전 스키마) 캐시를 쓰지 않는다 */
+        if (!storeExists(db, 'videos') || !storeExists(db, 'meta')) { settle(null); return; }
+        settle(db);
+      };
+      req.onerror = function () { settle(null); };
+      req.onblocked = function () { settle(null); };
+    });
+    return videoCacheOpening;
+  }
+
+  /* IDBRequest → Promise (실패·중단은 null 로 끝나 reject 하지 않는다) */
+  function idbOne(req) {
+    return new Promise(function (resolve) {
+      if (!req) { resolve(null); return; }
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { resolve(null); };
+      req.onabort = function () { resolve(null); };
+    });
+  }
+
+  /* 쓰기 요청 → Promise<true|false> (저장 실패를 숨기지 않는다) */
+  function idbWritten(req) {
+    return new Promise(function (resolve) {
+      if (!req) { resolve(false); return; }
+      req.onsuccess = function () { resolve(true); };
+      req.onerror = function () { resolve(false); };
+      req.onabort = function () { resolve(false); };
+    });
+  }
+
+  function videoCacheTx(stores, mode) {
+    return videoCacheOpen().then(function (db) {
+      if (!db) return null;
+      for (var i = 0; i < stores.length; i++) { if (!storeExists(db, stores[i])) return null; }
+      try { return db.transaction(stores, mode); } catch (err) { return null; }
+    });
+  }
+
+  /* 캐시에서 영상 하나 꺼내기 — { fileId, blob, mimeType, size } 또는 null */
+  function videoCacheGet(fileId) {
+    var id = String(fileId || '');
+    if (!id) return Promise.resolve(null);
+    return videoCacheTx(['videos'], 'readonly').then(function (tx) {
+      if (!tx) return null;
+      return idbOne(tx.objectStore('videos').get(id));
+    }).then(function (rec) {
+      if (!rec || !rec.blob) return null;
+      return {
+        fileId: String(rec.fileId || id),
+        blob: rec.blob,
+        mimeType: videoMimeOf(rec.mimeType),
+        size: Number(rec.size) || Number(rec.blob.size) || 0
+      };
+    }).catch(function () { return null; });
+  }
+
+  /* 마지막 접근 시각만 갱신 (LRU 기준) */
+  function videoCacheTouch(record) {
+    if (!record || !record.fileId) return Promise.resolve(false);
+    var meta = {
+      fileId: String(record.fileId),
+      mimeType: videoMimeOf(record.mimeType),
+      size: Number(record.size) || 0,
+      lastAccessedAt: nowMs()
+    };
+    return videoCacheTx(['meta'], 'readwrite').then(function (tx) {
+      if (!tx) return false;
+      return idbWritten(tx.objectStore('meta').put(meta));
+    }).catch(function () { return false; });
+  }
+
+  /* 영상 하나 저장 — 50MB 를 넘는 단일 영상은 건너뛰고, 저장 뒤 LRU 로 정리한다 */
+  function videoCachePut(record) {
+    if (!record || !record.fileId || !record.blob) return Promise.resolve(false);
+    var size = Number(record.size) || Number(record.blob.size) || 0;
+    if (size > VIDEO_CACHE_MAX_BYTES) return Promise.resolve(false);
+    var id = String(record.fileId);
+    var mime = videoMimeOf(record.mimeType);
+    return videoCacheTx(['videos', 'meta'], 'readwrite').then(function (tx) {
+      if (!tx) return false;
+      var videosReq = tx.objectStore('videos').put({ fileId: id, blob: record.blob, mimeType: mime, size: size });
+      var meta = { fileId: id, mimeType: mime, size: size, lastAccessedAt: Number(record.lastAccessedAt) || nowMs() };
+      var metaReq = tx.objectStore('meta').put(meta);
+      return Promise.all([idbWritten(videosReq), idbWritten(metaReq)]).then(function (done) {
+        return !!(done && done[0] && done[1]);
+      });
+    }).then(function (saved) {
+      if (!saved) return false;
+      return videoCacheTrim().then(function () { return true; }, function () { return true; });
+    }).catch(function () { return false; });
+  }
+
+  function videoCacheDelete(fileId) {
+    var id = String(fileId || '');
+    if (!id) return Promise.resolve(false);
+    return videoCacheTx(['videos', 'meta'], 'readwrite').then(function (tx) {
+      if (!tx) return false;
+      var videosReq = tx.objectStore('videos').delete(id);
+      var metaReq = tx.objectStore('meta').delete(id);
+      return Promise.all([idbWritten(videosReq), idbWritten(metaReq)]).then(function (done) {
+        return !!(done && done[0] && done[1]);
+      });
+    }).catch(function () { return false; });
+  }
+
+  function videoCacheDeleteMany(ids) {
+    var list = (ids || []).map(function (id) { return String(id || ''); }).filter(function (id) { return !!id; });
+    if (!list.length) return Promise.resolve(0);
+    return videoCacheTx(['videos', 'meta'], 'readwrite').then(function (tx) {
+      if (!tx) return 0;
+      var videos = tx.objectStore('videos');
+      var meta = tx.objectStore('meta');
+      var reqs = [];
+      list.forEach(function (id) {
+        reqs.push(idbWritten(videos.delete(id)));
+        reqs.push(idbWritten(meta.delete(id)));
+      });
+      return Promise.all(reqs).then(function (done) {
+        var ok = 0;
+        for (var i = 0; i < (done || []).length; i++) { if (done[i]) ok++; }
+        return ok ? list.length : 0;
+      });
+    }).catch(function () { return 0; });
+  }
+
+  /* 캐시 목록(Blob 없이) — LRU 정리용 */
+  function videoCacheMeta() {
+    return videoCacheTx(['meta'], 'readonly').then(function (tx) {
+      if (!tx) return [];
+      var store = tx.objectStore('meta');
+      if (!store || typeof store.getAll !== 'function') return [];
+      var req = null;
+      try { req = store.getAll(); } catch (err) { return []; }
+      return idbOne(req);
+    }).then(function (rows) {
+      return (rows && rows.length) ? rows : [];
+    }).catch(function () { return []; });
+  }
+
+  /* 최근 5개 · 50MB 를 넘으면 오래 쓴(lastAccessedAt 이 이른) 것부터 지운다 */
+  function videoCacheTrim() {
+    return videoCacheMeta().then(function (rows) {
+      if (!rows || !rows.length) return 0;
+      var list = rows.slice().sort(function (a, b) {
+        return (Number(a.lastAccessedAt) || 0) - (Number(b.lastAccessedAt) || 0);
+      });
+      var total = 0;
+      for (var i = 0; i < list.length; i++) total += Number(list[i].size) || 0;
+      var count = list.length;
+      var evict = [];
+      while (list.length && (count > VIDEO_CACHE_MAX_ITEMS || total > VIDEO_CACHE_MAX_BYTES)) {
+        var victim = list.shift();
+        total -= Number(victim.size) || 0;
+        count--;
+        if (victim && victim.fileId) evict.push(String(victim.fileId));
+      }
+      if (!evict.length) return 0;
+      return videoCacheDeleteMany(evict).then(function () { return evict.length; });
+    }).catch(function () { return 0; });
+  }
+
+  /* 영상 캐시 전부 비우기 — 설정 탭 “앱 최신 버전 새로고침” 에서 함께 */
+  function videoCacheClear() {
+    return videoCacheTx(['videos', 'meta'], 'readwrite').then(function (tx) {
+      if (!tx) return false;
+      var videosReq = tx.objectStore('videos').clear();
+      var metaReq = tx.objectStore('meta').clear();
+      return Promise.all([idbWritten(videosReq), idbWritten(metaReq)]).then(function (done) {
+        return !!(done && done[0] && done[1]);
+      });
+    }).catch(function () { return false; });
+  }
+
+  /* Blob → 재생 주소 (실패하면 '') */
+  function videoObjectUrl(blob) {
+    if (!blob) return '';
+    try {
+      if (typeof URL === 'undefined' || !URL.createObjectURL) return '';
+      return URL.createObjectURL(blob) || '';
+    } catch (err) { return ''; }
+  }
+
+  /* getVideo — 같은 fileId 의 진행 중 요청이 있으면 그 Promise 를 그대로 돌려준다.
+     프리페치와 사용자 재생이 겹쳐도 서버 요청은 한 번만 나간다. */
+  function fetchVideoSource(fileId) {
+    var id = String(fileId || '');
+    if (!id) return Promise.resolve({ ok: false, code: 'nofile' });
+    fileId = id;
+    var running = videoInFlight[id];
+    if (running) { running.waiters++; return running.promise; }
+    var job = { waiters: 1, promise: null, errorCode: '' };
+    videoInFlight[id] = job;
+    job.promise = callServer('getVideo', [fileId], null, function (message, code) {
+      job.errorCode = code || '';
+    }).then(function (res) {
+      delete videoInFlight[id];
+      if (!res || !res.ok || !res.base64) {
+        return { ok: false, code: (res && res.code) ? res.code : (job.errorCode || 'fail') };
+      }
+      var bytes = base64ToBytes(res.base64);
+      if (!bytes || !bytes.length || typeof Blob === 'undefined') return { ok: false, code: 'empty' };
+      var mime = videoMimeOf(res.mimeType);
+      var blob = null;
+      try { blob = new Blob([bytes], { type: mime }); } catch (err) { return { ok: false, code: 'blob' }; }
+      if (!blob) return { ok: false, code: 'blob' };
+      var record = { fileId: id, blob: blob, mimeType: mime, size: bytes.length, lastAccessedAt: nowMs() };
+      videoCachePut(record);              /* 저장 실패는 재생에 영향 없음 */
+      return { ok: true, blob: blob, mimeType: mime, size: record.size, fromCache: false };
+    }).catch(function () {
+      delete videoInFlight[id];
+      return { ok: false, code: 'network' };
+    });
+    return job.promise;
+  }
+
+  /* 캐시 먼저 → 없으면 서버. 어느 쪽이 실패해도 reject 하지 않는다 */
+  function loadVideoSource(fileId) {
+    var id = String(fileId || '');
+    if (!id) return Promise.resolve({ ok: false, code: 'nofile' });
+    return videoCacheGet(id).then(function (cached) {
+      if (cached) {
+        videoCacheTouch(cached);          /* LRU 시각 갱신 (실패 무시) */
+        return { ok: true, blob: cached.blob, mimeType: cached.mimeType, size: cached.size, fromCache: true };
+      }
+      return fetchVideoSource(id);
+    }, function () { return fetchVideoSource(id); });
+  }
+
+  /* 목록에서 최근 영상 fileId 를 순서대로 최대 limit 개 */
+  function collectVideoIds(entries, limit) {
+    var max = Number(limit) || VIDEO_PREFETCH_MAX;
+    var out = [];
+    var list = (entries && entries.length) ? entries : [];
+    for (var i = 0; i < list.length && out.length < max; i++) {
+      var photos = (list[i] && list[i].photos) || [];
+      for (var j = 0; j < photos.length && out.length < max; j++) {
+        var photo = photos[j];
+        if (!photo || !photo.fileId) continue;
+        if (!isVideoPhoto(photo)) continue;
+        var id = String(photo.fileId);
+        if (out.indexOf(id) >= 0) continue;
+        out.push(id);
+      }
+    }
+    return out;
+  }
+
+  /* 목록을 그린 뒤 최근 영상 최대 3개를 뒤에서 미리 받아 캐시에 넣는다.
+     · 이미 캐시에 있으면 getVideo 를 부르지 않는다 · 한 번에 하나씩 순서대로
+     · 프리페치 오류는 화면에 절대 내보내지 않는다 (조용히 넘어간다) */
+  function prefetchVideos(entries) {
+    var ids;
+    try {
+      if (state.demo) return 0;
+      if (!cleanText(state.url)) return 0;
+      ids = collectVideoIds(entries || state.entries, VIDEO_PREFETCH_MAX);
+    } catch (err) { return 0; }
+    var added = 0;
+    ids.forEach(function (id) {
+      if (videoPrefetchQueue.indexOf(id) >= 0) return;
+      if (id === videoPrefetchBusyId) return;         /* 지금 받는 중 */
+      if (videoInFlight[id]) return;                 /* 사용자 재생이 받는 중 */
+      videoPrefetchQueue.push(id);
+      added++;
+    });
+    if (added) {
+      videoPrefetchCounts.queued += added;
+      runPrefetchQueue();
+    }
+    return added;
+  }
+
+  function runPrefetchQueue() {
+    if (videoPrefetchActive) return;
+    var id = videoPrefetchQueue.shift();
+    if (!id) return;
+    videoPrefetchActive = true;
+    videoPrefetchBusyId = id;
+    var finish = function () {
+      videoPrefetchActive = false;
+      videoPrefetchBusyId = '';
+      runPrefetchQueue();
+    };
+    var step;
+    if (videoInFlight[id]) {
+      /* 이미 사용자 재생(또는 다른 프리페치)이 받는 중 — 그 요청이 캐시에 넣는다 */
+      step = Promise.resolve('skip');
+    } else {
+      step = videoCacheGet(id).then(function (cached) {
+        if (cached) return 'skip';
+        return fetchVideoSource(id).then(function (got) {
+          if (got && got.ok) { videoPrefetchCounts.fetched++; return 'fetched'; }
+          videoPrefetchCounts.failed++;
+          return 'failed';
+        });
+      });
+    }
+    step.then(function (result) {
+      if (result === 'skip') videoPrefetchCounts.skipped++;
+      finish();
+    }, function () {
+      videoPrefetchCounts.failed++;       /* 오류는 조용히 삼킨다 */
+      finish();
+    });
   }
 
   function releaseVideoBlob() {
@@ -2020,19 +2391,20 @@ var PP = (function () {
     body.innerHTML = renderVideoLoading(shown);
     modal.hidden = false;
 
-    callServer('getVideo', [fileId], function (res) {
+    /* IndexedDB 캐시에 있으면 getVideo 없이 바로, 없으면 받아서 캐시에 넣는다.
+       프리페치가 같은 영상을 받는 중이면 그 요청을 기다려 바로 띄운다. */
+    loadVideoSource(fileId).then(function (got) {
       if (seq !== videoRequestSeq) return;                 /* 그 사이 닫았거나 다른 영상을 열었다 */
-      var made = (res && res.ok && res.base64)
-        ? videoBlobFrom(res.base64, res.mimeType || shown.mimeType) : null;
-      if (!made) { showVideoFallback(shown, res && res.code === 'too_large' ? 'too_large' : ''); return; }
-      videoBlobUrl = made.url;
-      shown.playUrl = made.url;
-      shown.blobUrl = made.url;
-      shown.mimeType = made.mimeType;
+      var url = (got && got.ok) ? videoObjectUrl(got.blob) : '';
+      if (!url) { showVideoFallback(shown, got && got.code === 'too_large' ? 'too_large' : ''); return; }
+      videoBlobUrl = url;
+      shown.playUrl = url;
+      shown.blobUrl = url;
+      shown.mimeType = got.mimeType || shown.mimeType;
       body.innerHTML = renderVideoModal(shown);
-    }, function (message, code) {
+    }, function () {
       if (seq !== videoRequestSeq) return;
-      showVideoFallback(shown, code === 'too_large' ? 'too_large' : '');
+      showVideoFallback(shown, '');
     });
   }
 
@@ -2523,8 +2895,13 @@ var PP = (function () {
     cancelDelete();
     if (!id) return;
     if (state.demo) { note('미리보기에서는 지워지지 않아요.', 'warn'); return; }
+    /* 지울 일기의 영상은 캐시에서도 함께 정리한다 */
+    var entry = null;
+    state.entries.forEach(function (e) { if (e.id === id) entry = e; });
+    var videoIds = entry ? collectVideoIds([entry], 99) : [];
     callServer('deleteEntry', [id], function () {
       removeEntryLocal(id);
+      videoCacheDeleteMany(videoIds);
       renderAll();
       if (state.view === 'calendar') renderCalendar();
       note('일기를 지웠어요.', 'warn');
@@ -2711,6 +3088,8 @@ var PP = (function () {
         }).catch(function () {}));
       }
     } catch (err) {}
+    /* 받아 둔 영상 캐시(IndexedDB)도 함께 비운다 */
+    try { tasks.push(videoCacheClear().catch(function () {})); } catch (err) {}
     if (!tasks.length) { go(); return; }
     Promise.all(tasks).then(go, go);
     /* 서비스워커가 응답하지 않아도 멈추지 않게 */
@@ -2857,7 +3236,36 @@ var PP = (function () {
     renderVideoLoading: renderVideoLoading,
     base64ToBytes: base64ToBytes,
     videoBlobFrom: videoBlobFrom,
+    videoMimeOf: videoMimeOf,
     releaseVideoBlob: releaseVideoBlob,
+    /* 영상 캐시 · 프리페치 (v9) */
+    videoCacheGet: videoCacheGet,
+    videoCachePut: videoCachePut,
+    videoCacheTouch: videoCacheTouch,
+    videoCacheDelete: videoCacheDelete,
+    videoCacheDeleteMany: videoCacheDeleteMany,
+    videoCacheClear: videoCacheClear,
+    videoCacheTrim: videoCacheTrim,
+    videoCacheMeta: videoCacheMeta,
+    fetchVideoSource: fetchVideoSource,
+    loadVideoSource: loadVideoSource,
+    collectVideoIds: collectVideoIds,
+    prefetchVideos: prefetchVideos,
+    VIDEO_CACHE_MAX_ITEMS: VIDEO_CACHE_MAX_ITEMS,
+    VIDEO_CACHE_MAX_BYTES: VIDEO_CACHE_MAX_BYTES,
+    videoPrefetchState: function () {
+      return {
+        queue: videoPrefetchQueue.slice(),
+        active: videoPrefetchActive,
+        counts: {
+          queued: videoPrefetchCounts.queued,
+          fetched: videoPrefetchCounts.fetched,
+          skipped: videoPrefetchCounts.skipped,
+          failed: videoPrefetchCounts.failed
+        },
+        inFlight: Object.keys(videoInFlight)
+      };
+    },
     showVideoFallback: showVideoFallback,
     videoIframeHtml: videoIframeHtml,
     videoPlayerFallback: videoPlayerFallback,

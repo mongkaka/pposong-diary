@@ -15,13 +15,13 @@
 
 사진은 드라이브에 저장되고, 앱에서는 `lh3` → 드라이브 썸네일 → 서버 `getPhoto` 순서로 불러와 어떤 브라우저에서도 보이게 합니다.
 
-**짧은 영상(10초 · 25MB 이하)** 은 줄이지 않고 그대로 드라이브에 올리고, 타임라인 카드에 첫 장면 + ▶ 뱃지로 보여 줍니다. 카드를 누르면 “영상 불러오는 중 …” 안내 뒤에 백엔드 `getVideo` 로 영상을 받아 **Blob(`URL.createObjectURL`)** 으로 만들어 **폰 기본 플레이어(`<video>`, `controls playsinline autoplay`)** 로 재생합니다(드라이브 `attachment` 헤더·CORS 문제를 피해 하단 얇은 바만 뜸). 닫거나 다른 영상을 열면 `revokeObjectURL` 로 Blob 을 해제합니다. 영상을 못 받거나(구버전 백엔드 · `too_large` 15MB 초과 · 네트워크 오류), `<video>` 가 재생되지 않을 때만 **구글 드라이브 미리보기 iframe** 으로 바꿔 세로 공간을 넓혀(`70vh`, 최대 560px) 재생합니다. 영상은 백엔드 `v2.4-getvideo` 이상(`getVideo(fileId)` → `{ ok, fileId, mimeType, size, base64 }`, `uploadPhoto` 25MB·5형식 허용)이 필요합니다.
+**짧은 영상(10초 · 25MB 이하)** 은 줄이지 않고 그대로 드라이브에 올리고, 타임라인 카드에 첫 장면 + ▶ 뱃지로 보여 줍니다. 카드를 누르면 “영상 불러오는 중 …” 안내 뒤에 백엔드 `getVideo` 로 영상을 받아 **Blob(`URL.createObjectURL`)** 으로 만들어 **폰 기본 플레이어(`<video>`, `controls playsinline autoplay`)** 로 재생합니다(드라이브 `attachment` 헤더·CORS 문제를 피해 하단 얇은 바만 뜸). 닫거나 다른 영상을 열면 `revokeObjectURL` 로 Blob 을 해제합니다. 영상을 못 받거나(구버전 백엔드 · `too_large` 15MB 초과 · 네트워크 오류), `<video>` 가 재생되지 않을 때만 **구글 드라이브 미리보기 iframe** 으로 바꿔 세로 공간을 넓혀(`70vh`, 최대 560px) 재생합니다. 한 번 받은 영상은 브라우저 **IndexedDB** 에 저장해 두고(최근 5개 · 합계 50MB LRU), 두 번째 재생부터는 `getVideo` 를 다시 부르지 않고 바로 엽니다. 목록을 불러온 뒤에는 최근 영상 최대 3개를 뒤에서 조용히 미리 받아 두고(순차 · 중복 요청 없음 · 오류는 화면에 내보내지 않음), 설정 탭 **앱 최신 버전 새로고침**이나 **일기 삭제** 때 해당 영상 캐시도 함께 정리합니다. 영상은 백엔드 `v2.4-getvideo` 이상(`getVideo(fileId)` → `{ ok, fileId, mimeType, size, base64 }`, `uploadPhoto` 25MB·5형식 허용)이 필요합니다.
 
 `?demo=1` 로 열면 저장되지 않는 미리보기 모드로, 5초 샘플 영상 카드까지 눌러 볼 수 있습니다(샘플은 `demo/pposong-demo.mp4`). `&fallback=1` 을 붙이면 영상 모달을 처음부터 드라이브 iframe 모드로 열어 볼 수 있습니다(확인용).
 
 ## 새 버전 새로고침
 
-설정 탭에 **지금 버전(v8)** 이 보이고, **`앱 최신 버전 새로고침`** 버튼을 누르면 서비스워커 업데이트(`reg.update()`) → 캐시 비우기(`caches.keys()` → `caches.delete()`) → `location.reload()` 로 최신 화면을 엽니다. 서비스워커·캐시를 못 쓰는 환경에서는 그냥 새로 열립니다.
+설정 탭에 **지금 버전(v9)** 이 보이고, **`앱 최신 버전 새로고침`** 버튼을 누르면 서비스워커 업데이트(`reg.update()`) → 캐시 비우기(`caches.keys()` → `caches.delete()`) → `location.reload()` 로 최신 화면을 엽니다. 서비스워커·캐시를 못 쓰는 환경에서는 그냥 새로 열립니다.
 
 ## 잠금
 
