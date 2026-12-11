@@ -403,6 +403,19 @@ input,textarea{font:inherit;color:inherit}
   position:absolute;top:5px;right:5px;width:26px;height:26px;border-radius:50%;
   background:rgba(40,28,20,.62);color:#fff;font-size:13px;display:grid;place-items:center;
 }
+/* 고른 사진·영상의 업로드 상태 (v10) — 작게, 사진을 가리지 않게 */
+.photo-cell .photo-upload{
+  position:absolute;left:0;right:0;bottom:0;padding:14px 4px 4px;text-align:center;
+  font-size:10px;font-weight:800;letter-spacing:-.01em;color:#fff;
+  background:linear-gradient(180deg,rgba(40,28,20,0),rgba(40,28,20,.66));
+  pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.photo-cell .photo-upload.queued{opacity:.72}
+.photo-cell .photo-retry{
+  position:absolute;left:50%;top:50%;right:auto;transform:translate(-50%,-50%);
+  width:auto;height:auto;padding:6px 12px;border-radius:12px;
+  background:rgba(40,28,20,.78);color:#fff;font-size:11px;font-weight:800;white-space:nowrap;
+}
 .photo-add{
   display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
   padding:15px;border-radius:16px;border:1.5px dashed var(--line-strong);background:rgba(255,255,255,.45);
@@ -754,7 +767,7 @@ input,textarea{font:inherit;color:inherit}
       <div class="card">
         <h3>🔄 앱 버전</h3>
         <p>가끔 새 버전이 나와요. 아래 버튼을 누르면 저장된 화면 캐시를 지우고 최신 화면으로 다시 열어요.</p>
-        <div class="kv"><span>지금 버전</span><b id="appVersion">v9</b></div>
+        <div class="kv"><span>지금 버전</span><b id="appVersion">v10</b></div>
         <button class="ghost-btn" id="refreshAppBtn" onclick="PP.refreshApp()">앱 최신 버전 새로고침</button>
         <div class="status" id="refreshStatus"></div>
       </div>
@@ -859,7 +872,7 @@ var PP = (function () {
   try { FORCE_FALLBACK = /(^|[?&])fallback=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { FORCE_FALLBACK = false; }
 
   /* 화면 버전 — 설정 탭에 보여 주고, sw.js 의 CACHE_NAME 과 함께 올린다 */
-  var APP_VERSION = 'v9';
+  var APP_VERSION = 'v10';
 
   /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
   var DEMO_VIDEO_PHOTO = {
@@ -2581,9 +2594,11 @@ var PP = (function () {
 
   function closeWrite() {
     state.editing = '';
+    cancelQueuedUploads();
     state.photos = [];
     state.weather = '';
     renderWeatherChips();
+    renderPhotoEditor();
     setView('home');
   }
 
@@ -2626,9 +2641,21 @@ var PP = (function () {
     }
   }
 
+  /* 업로드 상태 표시 — 올리는 중 · 기다리는 중 · 실패하면 재시도 (v10) */
+  function photoUploadBadge(photo, index) {
+    if (!photo || photo.fileId) return '';
+    if (photo.uploadState === 'error') {
+      return '<button type="button" class="photo-retry" onclick="PP.retryUpload(' + index + ')">재시도</button>';
+    }
+    if (photo.uploadState === 'uploading') return '<span class="photo-upload">올리는 중…</span>';
+    if (photo.uploadState === 'queued') return '<span class="photo-upload queued">올리기 기다려요</span>';
+    return '';
+  }
+
   /* 고른 사진·영상 한 칸 — 올리기 전 영상은 아직 썸네일이 없어 ▶ 와 길이로 보여 준다 */
   function photoCellHtml(photo, index) {
     var remove = '<button type="button" class="photo-remove" onclick="PP.removePhoto(' + index + ')" aria-label="사진 빼기">✕</button>';
+    var badge = photoUploadBadge(photo, index);
     if (isVideoPhoto(photo)) {
       if (photo.fileId) {
         return '<div class="photo-cell video-cell">' +
@@ -2638,13 +2665,13 @@ var PP = (function () {
       }
       return '<div class="photo-cell video-cell">' +
         '<div class="video-pending"><span class="play-badge" aria-hidden="true">▶</span>' +
-        '<b>' + escapeHtml(videoSecondsLabel(photo.duration)) + '</b></div>' + remove + '</div>';
+        '<b>' + escapeHtml(videoSecondsLabel(photo.duration)) + '</b></div>' + remove + badge + '</div>';
     }
     var src = photo.dataUrl || photoCache[photo.fileId] || photo.url || photoPrimaryUrl(photo.fileId);
     return '<div class="photo-cell">' +
       '<img src="' + escapeHtml(src) + '" alt="고른 사진" ' +
       'data-file-id="' + escapeHtml(photo.fileId || '') + '" onerror="PP.photoFallback(this)">' +
-      remove + '</div>';
+      remove + badge + '</div>';
   }
 
   function estimateBytes(dataUrl) {
@@ -2672,6 +2699,8 @@ var PP = (function () {
         done++;
         if (!err && item) {
           state.photos.push(item);
+          /* 고른 그 자리에서 백그라운드 업로드 시작 — 저장을 기다리지 않는다 */
+          preuploadPhoto(item);
           if (isVideoPhoto(item)) note(videoSecondsLabel(item.duration) + '을 골랐어요 · 저장하면 그대로 올라가요.');
         }
         if (err) note(err.message || '파일을 읽지 못했어요.', 'err');
@@ -2775,6 +2804,165 @@ var PP = (function () {
     renderPhotoEditor();
   }
 
+  /* ───────────── 사진·영상 선업로드 (v10) ─────────────
+     고른 즉시 백그라운드로 올려 두고, 저장할 때는 남은 것만 마저 올린다.
+     요청이 몰리지 않게 동시에 UPLOAD_PARALLEL 개까지만 보낸다. */
+  var UPLOAD_PARALLEL = 3;
+  var uploadQueue = [];
+  var uploadRunning = 0;
+
+  /* 지금 고른 사진을 바로 올려도 되는 상태인지 (미리보기·로컬 전용은 안 함) */
+  function canPreupload() {
+    if (state.demo) return false;
+    if (!state.session && !state.passcode) return false;
+    return !!cleanText(state.url);
+  }
+
+  /* 지워졌거나 글쓰기 화면을 닫혔으면 늦게 온 응답으로 화면·상태를 건드리지 않는다 */
+  function inWriteSession(photo) {
+    return !!photo && state.photos.indexOf(photo) !== -1;
+  }
+
+  function applyUploadedPhoto(photo, res) {
+    var meta = normalizePhoto(res && res.photo) || {};
+    if (!meta.fileId) return false;
+    photo.fileId = meta.fileId || '';
+    photo.kind = meta.kind || (isVideoPhoto(photo) ? 'video' : 'image');
+    photo.mimeType = meta.mimeType || photo.mimeType;
+    photo.url = meta.url || photo.url;
+    photo.thumb = meta.thumb || photo.thumb;
+    photo.previewUrl = meta.previewUrl || '';
+    photo.downloadUrl = meta.downloadUrl || '';
+    photo.dataUrl = '';
+    photo.uploadState = 'done';
+    photo.uploadError = '';
+    return true;
+  }
+
+  function startUpload(photo) {
+    var job = { photo: photo, done: false, ok: false, error: '', cancelled: false, resolve: null, promise: null };
+    job.promise = new Promise(function (resolve) { job.resolve = resolve; });
+    photo.uploadState = 'queued';
+    photo.uploadError = '';
+    uploadQueue.push(job);
+    pumpUploads();
+    if (inWriteSession(photo)) renderPhotoEditor();
+    return job;
+  }
+
+  function finishUpload(job, ok, message) {
+    job.done = true;
+    job.ok = !!ok;
+    job.error = message || '';
+    if (job.resolve) job.resolve(job);
+  }
+
+  function pumpUploads() {
+    while (uploadRunning < UPLOAD_PARALLEL && uploadQueue.length) {
+      runUpload(uploadQueue.shift());
+    }
+  }
+
+  function runUpload(job) {
+    var photo = job.photo;
+    /* 그새 지웠거나 이미 올라간 항목은 요청하지 않고 조용히 끝낸다 */
+    if (!inWriteSession(photo) || photo.fileId) {
+      finishUpload(job, !!(photo && photo.fileId), '');
+      return;
+    }
+    uploadRunning++;
+    photo.uploadState = 'uploading';
+    renderPhotoEditor();
+    if (state.busy) setSaveBusy(true, '사진·영상 올리는 중 ' + uploadProgressLabel());
+    callServer('uploadPhoto', [uploadArgs(photo)], function (res) {
+      uploadRunning--;
+      var ok = applyUploadedPhoto(photo, res);
+      if (inWriteSession(photo)) renderPhotoEditor();
+      if (state.busy) setSaveBusy(true, '사진·영상 올리는 중 ' + uploadProgressLabel());
+      finishUpload(job, ok, ok ? '' : '사진 정보를 받지 못했어요.');
+      pumpUploads();
+    }, function (message) {
+      uploadRunning--;
+      if (inWriteSession(photo)) {
+        photo.uploadState = 'error';
+        photo.uploadError = message || '';
+        renderPhotoEditor();
+      }
+      finishUpload(job, false, message || '올리지 못했어요.');
+      pumpUploads();
+    });
+  }
+
+  /* 이미 올라간 항목은 null · 진행 중이면 그 작업 · 실패했으면 다시 큐에 넣고 새 작업 */
+  function ensureUploadJob(photo) {
+    if (!photo || photo.fileId) return null;
+    if (!String(photo.dataUrl || '')) return null;
+    if (photo.uploadJob && !photo.uploadJob.done) return photo.uploadJob;
+    if (photo.uploadJob && photo.uploadJob.ok) return null;
+    photo.uploadJob = startUpload(photo);
+    return photo.uploadJob;
+  }
+
+  /* 파일을 고른 즉시 부른다 — 저장하기를 기다리지 않는다 */
+  function preuploadPhoto(photo) {
+    if (!canPreupload()) return null;
+    return ensureUploadJob(photo);
+  }
+
+  /* 지금 저장하면 올려야 하는 개수 중 이미 올라간 개수 */
+  function uploadProgressLabel() {
+    var total = 0, done = 0;
+    state.photos.forEach(function (p) {
+      if (!p.dataUrl && !p.fileId) return;
+      total++;
+      if (p.fileId) done++;
+    });
+    return done + '/' + total;
+  }
+
+  /* 남은(또는 진행 중인) 업로드를 모두 기다린다 — 전부 올라갔으면 true */
+  function uploadAllPhotos() {
+    var waits = [];
+    state.photos.forEach(function (photo) {
+      var job = ensureUploadJob(photo);
+      if (job) waits.push(job.promise);
+    });
+    if (!waits.length) return Promise.resolve(true);
+    setSaveBusy(true, '사진·영상 올리는 중 ' + uploadProgressLabel());
+    return Promise.all(waits).then(function () {
+      var allDone = true;
+      state.photos.forEach(function (p) {
+        if (!p.fileId && (p.dataUrl || p.uploadState)) allDone = false;
+      });
+      return allDone;
+    });
+  }
+
+  /* 글쓰기 화면을 닫으면 아직 서버로 보내지 않은 대기분은 버린다 */
+  function cancelQueuedUploads() {
+    while (uploadQueue.length) {
+      var job = uploadQueue.shift();
+      job.cancelled = true;
+      if (job.photo && !job.photo.fileId && job.photo.uploadState === 'queued') job.photo.uploadState = '';
+      finishUpload(job, false, 'cancelled');
+    }
+  }
+
+  /* 실패한 항목의 ‘재시도’ — 같은 사진을 다시 큐에 넣는다 */
+  function retryUpload(index) {
+    var photo = state.photos[Number(index)];
+    if (!photo || photo.fileId) return;
+    photo.uploadJob = null;
+    photo.uploadState = '';
+    photo.uploadError = '';
+    if (ensureUploadJob(photo)) {
+      renderPhotoEditor();
+      note((isVideoPhoto(photo) ? '영상을' : '사진을') + ' 다시 올리고 있어요.');
+    } else {
+      renderPhotoEditor();
+    }
+  }
+
   function collectForm() {
     var chips = $('authorChips');
     return {
@@ -2809,75 +2997,73 @@ var PP = (function () {
     state.busy = true;
     setSaveBusy(true, '저장 준비 중…');
 
-    var pending = state.photos.filter(function (p) { return !p.fileId && p.dataUrl; });
-    var index = 0;
-
-    function uploadNext() {
-      if (index >= pending.length) { saveToSheet(); return; }
-      var photo = pending[index++];
-      setSaveBusy(true, (isVideoPhoto(photo) ? '영상 올리는 중 ' : '사진 저장 중 ') + index + '/' + pending.length);
-      callServer('uploadPhoto', [uploadArgs(photo)], function (res) {
-        if (res && res.photo) {
-          var meta = normalizePhoto(res.photo) || {};
-          photo.fileId = meta.fileId || '';
-          photo.kind = meta.kind || (isVideoPhoto(photo) ? 'video' : 'image');
-          photo.mimeType = meta.mimeType || photo.mimeType;
-          photo.url = meta.url || photo.url;
-          photo.thumb = meta.thumb || photo.thumb;
-          photo.previewUrl = meta.previewUrl || '';
-          photo.downloadUrl = meta.downloadUrl || '';
-          photo.dataUrl = '';
-        }
-        uploadNext();
-      }, function (message) {
-        state.busy = false;
-        setSaveBusy(false);
-        note((isVideoPhoto(photo) ? '영상을 올리지 못했어요: ' : '사진을 올리지 못했어요: ') + message, 'err');
-      });
-    }
-
-    function saveToSheet() {
-      setSaveBusy(true, '일기 저장 중…');
-      var payload = {
-        id: state.editing || '',
-        date: form.date,
-        author: form.author,
-        did: form.did,
-        ate: form.ate,
-        went: form.went,
-        memo: form.memo,
-        summary: form.summary || '',
-        weather: cleanWeather(form.weather),
-        photos: state.photos.filter(function (p) { return p.fileId; }).map(photoMeta)
-      };
-      callServer('saveEntry', [payload], function (res) {
-        if (res && res.entry) upsertEntry(res.entry);
-        state.busy = false;
-        setSaveBusy(false);
-        renderAll();
-        closeWrite();
-        note(state.editing ? '일기를 고쳤어요 🐾' : '일기를 저장했어요 🐾');
-      }, function (message) {
-        state.busy = false;
-        setSaveBusy(false);
-        note('저장하지 못했어요: ' + message, 'err');
-      });
-    }
-
-    /* 한줄요약을 비워 두고 저장하면 먼저 요약을 만들어 payload 에 담는다 */
+    /* 한줄요약을 비워 두었으면 지금 만든다 — 사진·영상 업로드와 동시에 굴린다 */
     form.summary = clipSummary(form.summary);
+    var summaryTask;
     if (!form.summary && hasSummarySource({ text: form.did, meal: form.ate, place: form.went })) {
-      setSaveBusy(true, '한줄요약 정리 중…');
-      requestSummary({ text: form.did, meal: form.ate, place: form.went }, function (text) {
-        if (!state.ready) { state.busy = false; setSaveBusy(false); return; }
-        form.summary = clipSummary(text);
-        if (form.summary && $('entrySummary')) $('entrySummary').value = form.summary;
-        uploadNext();
+      summaryTask = new Promise(function (resolve) {
+        requestSummary({ text: form.did, meal: form.ate, place: form.went }, function (text) {
+          var line = clipSummary(text) || '';
+          /* 요약이 먼저 끝나면 바로 입력칸에도 보여 준다 (저장은 업로드까지 기다린다) */
+          if (line && $('entrySummary')) $('entrySummary').value = line;
+          resolve(line);
+        });
       });
-      return;
+    } else {
+      summaryTask = Promise.resolve(form.summary || '');
     }
 
-    uploadNext();
+    /* 이미 선업로드된 항목은 건너뛰고, 진행 중인 항목은 합류해 기다린다 */
+    var uploadTask = uploadAllPhotos();
+
+    Promise.all([uploadTask, summaryTask]).then(function (results) {
+      var uploaded = results[0];
+      var summary = results[1];
+      if (!state.ready) { state.busy = false; setSaveBusy(false); return; }
+      if (!uploaded) {
+        state.busy = false;
+        setSaveBusy(false);
+        renderPhotoEditor();
+        var bad = null;
+        state.photos.forEach(function (p) { if (!bad && !p.fileId) bad = p; });
+        note((bad && isVideoPhoto(bad) ? '영상을 올리지 못했어요: ' : '사진을 올리지 못했어요: ') +
+          ((bad && bad.uploadError) || '다시 시도해 주세요.'), 'err');
+        return;
+      }
+      if (!form.summary && summary) {
+        form.summary = summary;
+        if ($('entrySummary')) $('entrySummary').value = summary;
+      }
+      saveToSheet(form);
+    });
+  }
+
+  function saveToSheet(form) {
+    setSaveBusy(true, '일기 저장 중…');
+    var payload = {
+      id: state.editing || '',
+      date: form.date,
+      author: form.author,
+      did: form.did,
+      ate: form.ate,
+      went: form.went,
+      memo: form.memo,
+      summary: form.summary || '',
+      weather: cleanWeather(form.weather),
+      photos: state.photos.filter(function (p) { return p.fileId; }).map(photoMeta)
+    };
+    callServer('saveEntry', [payload], function (res) {
+      if (res && res.entry) upsertEntry(res.entry);
+      state.busy = false;
+      setSaveBusy(false);
+      renderAll();
+      closeWrite();
+      note(state.editing ? '일기를 고쳤어요 🐾' : '일기를 저장했어요 🐾');
+    }, function (message) {
+      state.busy = false;
+      setSaveBusy(false);
+      note('저장하지 못했어요: ' + message, 'err');
+    });
   }
 
   function askDelete(id) {
@@ -3322,6 +3508,15 @@ var PP = (function () {
     pickAuthorIndex: pickAuthorIndex,
     addPhotos: addPhotos,
     removePhoto: removePhoto,
+    retryUpload: retryUpload,
+    preuploadPhoto: preuploadPhoto,
+    uploadAllPhotos: uploadAllPhotos,
+    uploadProgressLabel: uploadProgressLabel,
+    canPreupload: canPreupload,
+    uploadQueueState: function () {
+      return { running: uploadRunning, queued: uploadQueue.length, parallel: UPLOAD_PARALLEL };
+    },
+    UPLOAD_PARALLEL: UPLOAD_PARALLEL,
     collectForm: collectForm,
     saveEntry: saveEntry,
     askDelete: askDelete,

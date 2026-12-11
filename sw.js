@@ -4,7 +4,7 @@
  *    절대 가로채지 않고 그대로 네트워크로 보낸다.
  *  · index.html 은 네트워크 우선 → 새 버전이 바로 반영되고, 오프라인이면 캐시로 연다.
  */
-var CACHE_NAME = 'pposong-diary-v9';
+var CACHE_NAME = 'pposong-diary-v10';
 var CACHE_FILES = [
   './',
   './index.html',
