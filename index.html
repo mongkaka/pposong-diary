@@ -448,6 +448,30 @@ input,textarea{font:inherit;color:inherit}
 .card .divider{height:1px;background:var(--line);margin:14px 0}
 .kv{display:flex;justify-content:space-between;gap:10px;font-size:13px;padding:6px 0;color:var(--ink-soft)}
 .kv b{color:var(--ink)}
+/* 잠금 방식 · AI 한줄요약 설정 (v11) */
+.set-block{margin:12px 0 2px}
+.set-label{display:block;margin:0 2px 7px;font-size:11.5px;font-weight:800;color:var(--ink-soft);letter-spacing:.01em}
+.seg{display:flex;gap:5px;padding:4px;border-radius:14px;background:var(--cream);border:1px solid var(--line)}
+.seg-btn{
+  flex:1;min-width:0;padding:10px 8px;border-radius:11px;border:1px solid transparent;
+  font-size:12.5px;font-weight:800;color:var(--muted);background:transparent;line-height:1.3;
+}
+.seg-btn.active{background:var(--card);color:var(--peach-deep);border-color:var(--line-strong);box-shadow:var(--shadow-sm)}
+.seg-hint{margin:7px 2px 0;font-size:11.5px;color:var(--muted);line-height:1.5}
+.switch-row{display:flex;align-items:center;gap:12px}
+.switch-text{flex:1;min-width:0}
+.switch-text b{display:block;font-size:13px;color:var(--ink)}
+.switch-text span{display:block;margin-top:3px;font-size:11.5px;color:var(--muted);line-height:1.45}
+.switch{
+  flex:0 0 auto;width:52px;height:30px;border-radius:999px;position:relative;
+  background:#ded3c9;border:1px solid var(--line);transition:background .18s;
+}
+.switch .switch-knob{
+  position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;
+  background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.18);transition:left .18s;
+}
+.switch.on{background:linear-gradient(160deg,#f8bb9b,#ef9f7f);border-color:transparent}
+.switch.on .switch-knob{left:25px}
 .install-steps{margin:0;padding-left:18px;font-size:12.5px;color:var(--ink-soft);line-height:1.7}
 .foot-note{margin:18px 4px 8px;text-align:center;font-size:11px;color:var(--muted)}
 
@@ -668,7 +692,7 @@ input,textarea{font:inherit;color:inherit}
           spellcheck="false" data-form-type="other" data-lpignore="true" name="pp_s5">
       </label>
 
-      <div class="field"><span>✏️ 한줄요약 <em>(선택 · 비워 두면 저장할 때 자동으로 채워요)</em></span>
+      <div class="field"><span>✏️ 한줄요약 <em id="summaryHint">(선택 · 비워 두면 저장할 때 자동으로 채워요)</em></span>
         <div class="summary-row">
           <input type="text" id="entrySummary" maxlength="120" placeholder="오늘 하루를 한 줄로"
             autocomplete="nope" aria-autocomplete="none" autocorrect="off" autocapitalize="off"
@@ -707,7 +731,17 @@ input,textarea{font:inherit;color:inherit}
 
       <div class="card">
         <h3>🔒 둘만 보는 잠금</h3>
-        <p id="lockStateText">앱을 열 때 입장 비밀번호를 물어봐요.</p>
+        <p id="lockStateText">한 번 열면 계속 열려 있어요. 잠그면 바로 가려져요.</p>
+        <div class="set-block">
+          <span class="set-label">입장 비밀번호 설정</span>
+          <div class="seg" role="group" aria-label="입장 비밀번호 설정">
+            <button class="seg-btn active" id="lockModeKeep" type="button" aria-pressed="true"
+                    onclick="PP.setLockMode('keep')">로그인 유지</button>
+            <button class="seg-btn" id="lockModeAsk" type="button" aria-pressed="false"
+                    onclick="PP.setLockMode('ask')">어플 켤 때마다 확인</button>
+          </div>
+          <p class="seg-hint" id="lockModeHint">한 번 열면 날짜가 바뀌어도 다시 묻지 않아요.</p>
+        </div>
         <div class="row">
           <button class="ghost-btn" onclick="PP.lockApp()">지금 잠그기</button>
           <button class="ghost-btn" id="showPinBtn" onclick="PP.togglePinBox()">비밀번호 바꾸기</button>
@@ -722,6 +756,19 @@ input,textarea{font:inherit;color:inherit}
           <input id="newPin2" type="password" inputmode="numeric" maxlength="12" autocomplete="nope" name="pp_s10">
           <button class="primary-btn" onclick="PP.changePin()">비밀번호 변경</button>
           <div class="status" id="pinStatus"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>✨ AI 한줄요약</h3>
+        <div class="switch-row">
+          <div class="switch-text">
+            <b id="aiSummaryState">AI 요약 켜짐</b>
+            <span id="aiSummaryHint">한줄요약을 비워 두면 저장할 때 AI가 한 줄을 만들어 채워요.</span>
+          </div>
+          <button class="switch on" id="aiSummaryToggle" type="button" role="switch"
+                  aria-checked="true" aria-label="AI 한줄요약 켜기 끄기"
+                  onclick="PP.toggleAiSummary()"><span class="switch-knob"></span></button>
         </div>
       </div>
 
@@ -767,7 +814,7 @@ input,textarea{font:inherit;color:inherit}
       <div class="card">
         <h3>🔄 앱 버전</h3>
         <p>가끔 새 버전이 나와요. 아래 버튼을 누르면 저장된 화면 캐시를 지우고 최신 화면으로 다시 열어요.</p>
-        <div class="kv"><span>지금 버전</span><b id="appVersion">v10</b></div>
+        <div class="kv"><span>지금 버전</span><b id="appVersion">v11</b></div>
         <button class="ghost-btn" id="refreshAppBtn" onclick="PP.refreshApp()">앱 최신 버전 새로고침</button>
         <div class="status" id="refreshStatus"></div>
       </div>
@@ -841,8 +888,14 @@ var PP = (function () {
     names: 'pp_names',
     entries: 'pp_entries',
     author: 'pp_author',
-    cachedAt: 'pp_cached_at'
+    cachedAt: 'pp_cached_at',
+    lockMode: 'pp_lock_mode',      /* v11 · 'keep'(기본) | 'ask' */
+    openNow: 'pp_open_now',        /* v11 · sessionStorage — 이번 실행에서 푼 표시 */
+    aiSummary: 'pp_ai_summary'     /* v11 · 'on'(기본) | 'off' */
   };
+  /* 입장 비밀번호를 묻는 방식 (v11) */
+  var LOCK_MODE_KEEP = 'keep';   /* 로그인 유지 — 날짜가 바뀌어도 다시 묻지 않는다 (기본) */
+  var LOCK_MODE_ASK = 'ask';     /* 어플 켤 때마다 확인 — 실행 세션마다 한 번 */
   var DEFAULT_NAMES = ['아빠', '엄마'];
   /* 오늘의 날씨 빠른 선택 — 고른 값을 그대로 시트 '날씨' 칸(최대 40자)에 보낸다 */
   var WEATHER_OPTIONS = ['☀️ 맑음', '⛅ 구름', '☁️ 흐림', '🌧️ 비', '❄️ 눈', '💨 바람'];
@@ -872,7 +925,7 @@ var PP = (function () {
   try { FORCE_FALLBACK = /(^|[?&])fallback=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { FORCE_FALLBACK = false; }
 
   /* 화면 버전 — 설정 탭에 보여 주고, sw.js 의 CACHE_NAME 과 함께 올린다 */
-  var APP_VERSION = 'v10';
+  var APP_VERSION = 'v11';
 
   /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
   var DEMO_VIDEO_PHOTO = {
@@ -904,6 +957,8 @@ var PP = (function () {
     verifying: false,
     busy: false,
     ready: false,
+    /* v11 — 이번 실행에서 직접 비밀번호를 풀었는지 (sessionStorage 를 못 써도 잠기지 않게) */
+    openThisRun: false,
     summarizing: false,
     demo: DEMO,
     forceFallback: DEMO && FORCE_FALLBACK,
@@ -923,6 +978,17 @@ var PP = (function () {
   }
   function storeDel(key) {
     try { localStorage.removeItem(key); } catch (err) {}
+  }
+  /* sessionStorage — 브라우저를 닫으면 사라진다. ‘어플 켤 때마다 확인’ 의 실행 단위 표시 */
+  function sessionGet(key) {
+    try { return (typeof sessionStorage !== 'undefined' && sessionStorage) ? sessionStorage.getItem(key) : null; }
+    catch (err) { return null; }
+  }
+  function sessionSet(key, value) {
+    try { if (typeof sessionStorage !== 'undefined' && sessionStorage) sessionStorage.setItem(key, String(value)); } catch (err) {}
+  }
+  function sessionDel(key) {
+    try { if (typeof sessionStorage !== 'undefined' && sessionStorage) sessionStorage.removeItem(key); } catch (err) {}
   }
   /* 주소·접속 키처럼 복사·붙여넣기로 들어오는 값의 앞뒤 공백·줄바꿈·보이지 않는 문자를 걷어낸다 */
   function cleanText(value) {
@@ -1258,12 +1324,60 @@ var PP = (function () {
   function setAiBusy(busy) {
     var btn = $('aiSummaryBtn');
     if (!btn) return;
-    btn.disabled = !!busy;
-    btn.textContent = busy ? '정리 중…' : '✨ AI 요약';
+    var on = aiSummaryEnabled();
+    btn.disabled = !!busy || !on;
+    btn.textContent = busy ? '정리 중…' : (on ? '✨ AI 요약' : '✨ AI 요약 꺼짐');
+  }
+
+  /* ───────────── AI 한줄요약 켜기 / 끄기 (v11) ───────────── */
+  /* 기본은 켜짐 — 꺼 두면 저장할 때 자동으로 만들지 않고, 직접 쓴 요약만 저장한다 */
+  function aiSummaryEnabled() {
+    return storeGet(LS.aiSummary) !== 'off';
+  }
+  function setAiSummary(on) {
+    storeSet(LS.aiSummary, on ? 'on' : 'off');
+    renderAiSummarySetting();
+    renderSummaryField();
+    note(on ? 'AI 한줄요약을 켰어요.' : 'AI 한줄요약을 껐어요. 직접 쓴 요약만 저장해요.');
+  }
+  function toggleAiSummary() {
+    setAiSummary(!aiSummaryEnabled());
+  }
+  /* 설정 탭의 토글 표시 */
+  function renderAiSummarySetting() {
+    var on = aiSummaryEnabled();
+    var btn = $('aiSummaryToggle');
+    if (btn) {
+      btn.className = 'switch' + (on ? ' on' : '');
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    }
+    if ($('aiSummaryState')) $('aiSummaryState').textContent = on ? 'AI 요약 켜짐' : 'AI 요약 꺼짐';
+    if ($('aiSummaryHint')) {
+      $('aiSummaryHint').textContent = on
+        ? '한줄요약을 비워 두면 저장할 때 AI가 한 줄을 만들어 채워요.'
+        : '지금은 비워 두어도 AI가 만들지 않아요. 직접 쓴 요약만 저장해요.';
+    }
+  }
+  /* 쓰기 화면의 한줄요약 칸·버튼 표시 — 꺼져 있으면 버튼을 막고 안내를 바꾼다 */
+  function renderSummaryField() {
+    var on = aiSummaryEnabled();
+    var btn = $('aiSummaryBtn');
+    if (btn) {
+      btn.disabled = !!state.summarizing || !on;
+      if (!state.summarizing) btn.textContent = on ? '✨ AI 요약' : '✨ AI 요약 꺼짐';
+    }
+    if ($('summaryHint')) {
+      $('summaryHint').textContent = on
+        ? '(선택 · 비워 두면 저장할 때 자동으로 채워요)'
+        : '(선택 · AI 요약이 꺼져 있어 직접 쓴 것만 저장해요)';
+    }
+    var input = $('entrySummary');
+    if (input) input.placeholder = on ? '오늘 하루를 한 줄로' : '한 줄 요약을 직접 적어 주세요';
   }
 
   function aiSummary() {
     if (state.summarizing) return;
+    if (!aiSummaryEnabled()) { note('설정에서 AI 요약이 꺼져 있어요. 한줄요약을 직접 적어 주세요.', 'warn'); return; }
     var input = {
       text: ($('entryDid') || {}).value || '',
       meal: ($('entryAte') || {}).value || '',
@@ -1507,14 +1621,25 @@ var PP = (function () {
     persistEntries();
   }
 
-  /* ───────────── 잠금 (당일 자정까지만 기억) ───────────── */
-  /* 오늘 푼 기록이 남아 있는지: 열림 표시 + 세션 + 오늘 날짜가 모두 맞아야 한다. */
-  function isUnlockedToday() {
-    return storeGet(LS.unlock) === '1'
-      && !!storeGet(LS.session)
-      && storeGet(LS.unlockDate) === todayKey();
+  /* ───────────── 잠금 (방식은 설정에서 고른다 · v11) ───────────── */
+  /* 지금 고른 입장 비밀번호 방식 — 저장된 값이 없거나 깨졌으면 ‘로그인 유지’ */
+  function lockMode() {
+    return storeGet(LS.lockMode) === LOCK_MODE_ASK ? LOCK_MODE_ASK : LOCK_MODE_KEEP;
   }
-  /* 열림 상태(세션·열림 표시·푼 날짜)를 모두 지운다. 비밀번호 지문은 오프라인용으로 남긴다. */
+  /* 한 번 풀면 남는 열쇠가 있는지 (서버 세션 또는 오프라인용 비밀번호 지문) */
+  function hasUnlockKey() {
+    return !!String(storeGet(LS.session) || '') || !!String(storeGet(LS.hash) || '');
+  }
+  /* 지금 열어도 되는지: 푼 표시 + 남은 열쇠 + 방식에 따른 조건.
+     · 로그인 유지(기본): 날짜가 바뀌어도 그대로 열린다.
+     · 어플 켤 때마다 확인: 이번 브라우저 실행에서 풀었다는 표시(sessionStorage)가 있어야 열린다. */
+  function isUnlockedToday() {
+    if (storeGet(LS.unlock) !== '1') return false;
+    if (!hasUnlockKey()) return false;
+    if (lockMode() === LOCK_MODE_ASK) return sessionGet(LS.openNow) === '1';
+    return true;
+  }
+  /* 열림 상태(세션·열림 표시·푼 날짜·이번 실행 표시)를 모두 지운다. 비밀번호 지문은 오프라인용으로 남긴다. */
   function resetUnlock() {
     state.session = '';
     state.passcode = '';
@@ -1522,14 +1647,21 @@ var PP = (function () {
     storeDel(LS.session);
     storeDel(LS.unlock);
     storeDel(LS.unlockDate);
+    sessionDel(LS.openNow);
   }
-  /* 앱을 켜 둔 채 자정이 지났는지 확인 — 지났으면 곧바로 다시 잠근다. */
-  function checkDayLock() {
+  /* 앱을 켜 둔 채 브라우저 실행 표시를 잃었는지 확인 — ‘어플 켤 때마다 확인’ 에서만 다시 잠근다 */
+  function checkSessionLock() {
     if (state.demo) return false;
     if (!state.ready) return false;
-    if (storeGet(LS.unlockDate) === todayKey()) return false;
-    lockApp('날짜가 바뀌어 다시 잠갔어요. 비밀번호를 눌러 주세요.');
+    if (lockMode() !== LOCK_MODE_ASK) return false;
+    if (state.openThisRun) return false;
+    if (sessionGet(LS.openNow) === '1') return false;
+    lockApp('앱을 다시 켜서 잠갔어요. 비밀번호를 눌러 주세요.');
     return true;
+  }
+  /* 예전 이름 — v11 부터 날짜가 바뀌어도 다시 잠그지 않는다 */
+  function checkDayLock() {
+    return checkSessionLock();
   }
 
   function renderPin() {
@@ -1625,6 +1757,9 @@ var PP = (function () {
     storeSet(LS.hash, hashPin(state.pin));
     storeSet(LS.unlock, '1');
     storeSet(LS.unlockDate, todayKey());
+    /* ‘어플 켤 때마다 확인’ 에서는 이 실행을 ‘푼 상태’ 로 표시한다 */
+    sessionSet(LS.openNow, '1');
+    state.openThisRun = true;
     state.verifying = false;
     state.pin = '';
     renderPin();
@@ -2491,9 +2626,8 @@ var PP = (function () {
   function renderSettings() {
     if ($('setUrl') && !$('setUrl').getAttribute('data-touched')) $('setUrl').value = state.url || '';
     if ($('setToken') && !$('setToken').getAttribute('data-touched')) $('setToken').value = state.token || '';
-    if ($('lockStateText')) {
-      $('lockStateText').textContent = state.demo ? '미리보기 모드예요.' : '앱을 열 때 입장 비밀번호를 물어봐요. 잠그면 바로 가려져요.';
-    }
+    renderLockMode();
+    renderAiSummarySetting();
     if ($('entryCount')) $('entryCount').textContent = state.entries.length + '개';
     if ($('photoCount')) {
       var total = 0;
@@ -2581,6 +2715,7 @@ var PP = (function () {
     if (chips) chips.setAttribute('data-selected', pick);
     renderNames();
     renderPhotoEditor();
+    renderSummaryField();
     setSaveBusy(false, '저장하기');
     setView('write');
   }
@@ -2997,10 +3132,11 @@ var PP = (function () {
     state.busy = true;
     setSaveBusy(true, '저장 준비 중…');
 
-    /* 한줄요약을 비워 두었으면 지금 만든다 — 사진·영상 업로드와 동시에 굴린다 */
+    /* 한줄요약을 비워 두었으면 지금 만든다 — 사진·영상 업로드와 동시에 굴린다.
+       단, 설정에서 AI 요약을 꺼 두었으면 만들지 않고 그대로 저장한다 (직접 쓴 것만). */
     form.summary = clipSummary(form.summary);
     var summaryTask;
-    if (!form.summary && hasSummarySource({ text: form.did, meal: form.ate, place: form.went })) {
+    if (aiSummaryEnabled() && !form.summary && hasSummarySource({ text: form.did, meal: form.ate, place: form.went })) {
       summaryTask = new Promise(function (resolve) {
         requestSummary({ text: form.did, meal: form.ate, place: form.went }, function (text) {
           var line = clipSummary(text) || '';
@@ -3135,6 +3271,40 @@ var PP = (function () {
   }
 
   /* ───────────── 설정 동작 ───────────── */
+  /* ───────────── 설정 동작 ───────────── */
+  /* 입장 비밀번호 방식(로그인 유지 / 어플 켤 때마다 확인) 고르기 */
+  function setLockMode(mode) {
+    var next = (mode === LOCK_MODE_ASK) ? LOCK_MODE_ASK : LOCK_MODE_KEEP;
+    storeSet(LS.lockMode, next);
+    /* 지금 켜 둔 화면을 고른 직후에 바로 잠그지 않게, 이번 실행을 푼 상태로 표시한다 */
+    if (next === LOCK_MODE_ASK && state.ready && storeGet(LS.unlock) === '1') sessionSet(LS.openNow, '1');
+    renderLockMode();
+    note(next === LOCK_MODE_ASK
+      ? '이제 앱을 켤 때마다 입장 비밀번호를 확인해요.'
+      : '이제 날짜가 바뀌어도 로그인을 유지해요.');
+  }
+  function renderLockMode() {
+    var ask = lockMode() === LOCK_MODE_ASK;
+    var mark = function (el, on) {
+      if (!el) return;
+      el.className = 'seg-btn' + (on ? ' active' : '');
+      el.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    mark($('lockModeKeep'), !ask);
+    mark($('lockModeAsk'), ask);
+    if ($('lockModeHint')) {
+      $('lockModeHint').textContent = ask
+        ? '앱을 새로 열 때마다 입장 비밀번호를 확인해요.'
+        : '한 번 열면 날짜가 바뀌어도 다시 묻지 않아요.';
+    }
+    if ($('lockStateText')) {
+      $('lockStateText').textContent = state.demo
+        ? '미리보기 모드예요.'
+        : (ask ? '앱을 켤 때마다 입장 비밀번호를 물어봐요. 잠그면 바로 가려져요.'
+               : '한 번 열면 계속 열려 있어요. 잠그면 바로 가려져요.');
+    }
+  }
+
   function saveNames() {
     if (state.demo) { note('미리보기에서는 저장되지 않아요.', 'warn'); return; }
     var a = String(($('setName1') || {}).value || '').trim();
@@ -3307,6 +3477,9 @@ var PP = (function () {
 
     renderPin();
     updateFirstRunHints();
+    renderLockMode();
+    renderAiSummarySetting();
+    renderSummaryField();
     var verEl = $('appVersion');
     if (verEl) verEl.textContent = APP_VERSION;
 
@@ -3325,10 +3498,13 @@ var PP = (function () {
     } else {
       var lockNote = '';
       if (storeGet(LS.unlock) === '1') {
-        var hadDate = storeGet(LS.unlockDate);
+        /* 풀었다는 표시는 남았는데 이번에는 열 수 없다 → 다시 잠근다
+           · 어플 켤 때마다 확인: 새로 켜서 이번 실행 표시가 없다
+           · 로그인 유지: 남아 있는 열쇠(세션·지문)가 없다 (예전 버전 기록) */
+        var askMode = lockMode() === LOCK_MODE_ASK;
         resetUnlock();
-        lockNote = (hadDate && hadDate !== todayKey())
-          ? '날짜가 바뀌어 다시 잠갔어요.'
+        lockNote = askMode
+          ? '앱을 다시 켜서 잠갔어요. 비밀번호를 눌러 주세요.'
           : '다시 잠갔어요. 비밀번호를 눌러 주세요.';
       } else if (storeGet(LS.unlockDate)) {
         resetUnlock();
@@ -3343,18 +3519,18 @@ var PP = (function () {
       renderHome();
     }
 
-    /* ── 자정을 넘겨 다시 돌아왔을 때도 다시 잠그기 ── */
+    /* ── ‘어플 켤 때마다 확인’ 에서 실행 표시를 잃었는지 가끔 살핀다 (v11) ── */
     if (typeof document !== 'undefined' && document.addEventListener) {
       document.addEventListener('visibilitychange', function () {
-        if (!document.hidden) checkDayLock();
+        if (!document.hidden) checkSessionLock();
       });
     }
     if (typeof window !== 'undefined' && window.addEventListener) {
-      window.addEventListener('focus', function () { checkDayLock(); });
+      window.addEventListener('focus', function () { checkSessionLock(); });
     }
-    /* 화면을 켜 둔 채 자정을 넘기는 경우까지 1분마다 확인 */
+    /* 실행 표시를 잃었는지 1분마다 살핀다 (‘어플 켤 때마다 확인’ 에서만 동작) */
     if (typeof setInterval === 'function') {
-      try { setInterval(checkDayLock, 60 * 1000); } catch (err) {}
+      try { setInterval(checkSessionLock, 60 * 1000); } catch (err) {}
     }
 
     if ('serviceWorker' in navigator) {
@@ -3487,7 +3663,19 @@ var PP = (function () {
     lockApp: lockApp,
     isUnlockedToday: isUnlockedToday,
     checkDayLock: checkDayLock,
+    checkSessionLock: checkSessionLock,
     resetUnlock: resetUnlock,
+    /* 잠금 방식 (v11) */
+    lockMode: lockMode,
+    setLockMode: setLockMode,
+    renderLockMode: renderLockMode,
+    LOCK_MODE_KEEP: LOCK_MODE_KEEP,
+    LOCK_MODE_ASK: LOCK_MODE_ASK,
+    /* AI 한줄요약 켜기/끄기 (v11) */
+    aiSummaryEnabled: aiSummaryEnabled,
+    setAiSummary: setAiSummary,
+    toggleAiSummary: toggleAiSummary,
+    renderSummaryField: renderSummaryField,
     openConnect: openConnect,
     closeConnect: closeConnect,
     saveConnectFromLock: saveConnectFromLock,
