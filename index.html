@@ -338,6 +338,39 @@ input,textarea{font:inherit;color:inherit}
   background:var(--butter-soft);border:1px solid var(--line-strong);color:var(--peach-deep);
   font-size:12px;font-weight:800;
 }
+/* ───────────── 사진 크게 보기 (라이트박스 · v12) ───────────── */
+.entry-photos .photo-open{
+  position:relative;display:block;width:100%;padding:0;margin:0;border:0;background:none;
+  cursor:zoom-in;line-height:0;color:inherit;font:inherit;overflow:hidden;
+}
+.modal.lightbox{background:rgba(16,12,9,.93);padding:0;backdrop-filter:blur(4px)}
+.lightbox-shell{
+  width:100%;height:100%;max-width:1100px;display:flex;flex-direction:column;gap:8px;
+  padding:max(10px, env(safe-area-inset-top)) 12px calc(14px + var(--safe-bottom));
+}
+.lightbox-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.lightbox-count{
+  padding:6px 12px;border-radius:999px;background:rgba(255,255,255,.14);
+  color:#f7ece1;font-size:12.5px;font-weight:800;letter-spacing:.02em;
+}
+.lightbox-close{
+  width:36px;height:36px;border-radius:50%;background:rgba(255,255,255,.16);color:#fff;
+  font-size:15px;display:grid;place-items:center;
+}
+.lightbox-stage{position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.lightbox-img{
+  max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;
+  border-radius:14px;background:rgba(0,0,0,.16);box-shadow:0 20px 50px rgba(0,0,0,.45);
+}
+.lightbox-nav{
+  position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;
+  background:rgba(255,253,249,.92);color:#4b3a30;font-size:14px;display:grid;place-items:center;
+  box-shadow:0 8px 20px rgba(0,0,0,.32);
+}
+.lightbox-nav.prev{left:2px}
+.lightbox-nav.next{right:2px}
+.lightbox-nav[disabled]{opacity:.25;pointer-events:none}
+.lightbox-hint{margin:0;text-align:center;font-size:11px;color:rgba(255,255,255,.6)}
 .empty{
   text-align:center;padding:36px 20px;color:var(--muted);font-size:14px;
   background:var(--card);border:1px dashed var(--line-strong);border-radius:var(--radius);
@@ -416,6 +449,19 @@ input,textarea{font:inherit;color:inherit}
   width:auto;height:auto;padding:6px 12px;border-radius:12px;
   background:rgba(40,28,20,.78);color:#fff;font-size:11px;font-weight:800;white-space:nowrap;
 }
+/* 고른 사진·영상 순서 바꾸기 (v12) — ◀ ▶ 를 아래 양끝에, ✕(빼기)는 위 오른쪽에 따로 */
+.photo-cell .photo-move{
+  position:absolute;left:0;right:0;bottom:0;z-index:3;
+  display:flex;align-items:flex-end;justify-content:space-between;gap:4px;
+  padding:14px 3px 3px;pointer-events:none;
+  background:linear-gradient(180deg,rgba(40,28,20,0),rgba(40,28,20,.5));
+}
+.photo-cell .photo-arrow{
+  position:static;top:auto;right:auto;width:24px;height:24px;border-radius:50%;
+  background:rgba(255,253,249,.92);color:#4b3a30;font-size:9px;line-height:1;
+  display:grid;place-items:center;pointer-events:auto;box-shadow:0 2px 6px rgba(0,0,0,.24);
+}
+.photo-cell .photo-arrow[disabled]{opacity:.28;pointer-events:none}
 .photo-add{
   display:flex;align-items:center;justify-content:center;gap:8px;width:100%;
   padding:15px;border-radius:16px;border:1.5px dashed var(--line-strong);background:rgba(255,255,255,.45);
@@ -814,7 +860,7 @@ input,textarea{font:inherit;color:inherit}
       <div class="card">
         <h3>🔄 앱 버전</h3>
         <p>가끔 새 버전이 나와요. 아래 버튼을 누르면 저장된 화면 캐시를 지우고 최신 화면으로 다시 열어요.</p>
-        <div class="kv"><span>지금 버전</span><b id="appVersion">v11</b></div>
+        <div class="kv"><span>지금 버전</span><b id="appVersion">v12</b></div>
         <button class="ghost-btn" id="refreshAppBtn" onclick="PP.refreshApp()">앱 최신 버전 새로고침</button>
         <div class="status" id="refreshStatus"></div>
       </div>
@@ -867,6 +913,27 @@ input,textarea{font:inherit;color:inherit}
 <div class="modal video-modal" id="videoModal" hidden role="dialog" aria-modal="true" aria-label="동영상 재생"
      onclick="PP.videoBackdropClose(event)">
   <div class="video-shell" id="videoModalBody"></div>
+</div>
+
+<!-- 사진 크게 보기 (라이트박스 · v12) — 사진은 여기서, 영상은 위 재생 모달에서 -->
+<div class="modal lightbox" id="photoModal" hidden role="dialog" aria-modal="true" aria-label="사진 크게 보기"
+     onclick="PP.lightboxBackdrop(event)"
+     ontouchstart="PP.lightboxTouchStart(event)" ontouchend="PP.lightboxTouchEnd(event)">
+  <div class="lightbox-shell" id="photoModalBody">
+    <div class="lightbox-head">
+      <span class="lightbox-count" id="photoCounter">1 / 1</span>
+      <button type="button" class="lightbox-close" onclick="PP.closeLightbox()" aria-label="닫기">✕</button>
+    </div>
+    <div class="lightbox-stage">
+      <button type="button" class="lightbox-nav prev" id="photoPrev" onclick="PP.lightboxPrev()"
+              aria-label="이전 사진" disabled>◀</button>
+      <img class="lightbox-img" id="photoModalImg" alt="뽀송이 사진 크게 보기" draggable="false"
+           data-step="0" onerror="PP.photoFallback(this)">
+      <button type="button" class="lightbox-nav next" id="photoNext" onclick="PP.lightboxNext()"
+              aria-label="다음 사진" disabled>▶</button>
+    </div>
+    <p class="lightbox-hint">좌우로 밀어 넘기거나 바깥을 눌러 닫아요</p>
+  </div>
 </div>
 
 <script>
@@ -925,7 +992,7 @@ var PP = (function () {
   try { FORCE_FALLBACK = /(^|[?&])fallback=1(&|$)/.test(String((typeof location !== 'undefined' && location.search) || '')); } catch (e) { FORCE_FALLBACK = false; }
 
   /* 화면 버전 — 설정 탭에 보여 주고, sw.js 의 CACHE_NAME 과 함께 올린다 */
-  var APP_VERSION = 'v11';
+  var APP_VERSION = 'v12';
 
   /* ?demo=1 미리보기에서만 쓰는 5초 샘플 영상 — 저장소에 같이 올려 둔 합성 파일 (실제 일기와는 무관) */
   var DEMO_VIDEO_PHOTO = {
@@ -937,6 +1004,13 @@ var PP = (function () {
     previewUrl: 'demo/pposong-demo.mp4#t=0.5',
     downloadUrl: 'demo/pposong-demo.mp4'
   };
+
+  /* 같은 이유의 미리보기 사진 3장 (demo/pposong-photo-1~3.jpg) — 카드·라이트박스 확인용 */
+  function demoPhoto(n) {
+    var file = 'demo/pposong-photo-' + n + '.jpg';
+    return { fileId: 'demo-photo-' + n, name: 'pposong-photo-' + n + '.jpg', kind: 'image',
+      mimeType: 'image/jpeg', url: file, thumb: file };
+  }
 
   var state = {
     url: '',
@@ -963,7 +1037,9 @@ var PP = (function () {
     demo: DEMO,
     forceFallback: DEMO && FORCE_FALLBACK,
     pendingPhoto: [],
-    pendingEntry: null
+    pendingEntry: null,
+    /* v12 — 사진 크게 보기(라이트박스)에서 보고 있는 사진들 */
+    lightbox: { photos: [], index: 0 }
   };
 
   var photoCache = {};
@@ -1403,6 +1479,18 @@ var PP = (function () {
 
   function photoThumbUrl(fileId) {
     return 'https://drive.google.com/thumbnail?id=' + String(fileId || '') + '&sz=w1200';
+  }
+
+  /* 크게 보기용 — 앱에서 사진을 1400px 로 줄여 올리므로 w2400 이면 원본 그대로 온다 */
+  function photoLargeUrl(fileId) {
+    return 'https://lh3.googleusercontent.com/d/' + String(fileId || '') + '=w2400';
+  }
+
+  /* 화면에 그릴 사진 주소 — 서버 사진은 lh3 1차 주소, 미리보기(?demo=1)의 로컬 사진은 그 경로 그대로 */
+  function photoViewUrl(photo) {
+    var url = String((photo && photo.url) || '');
+    if (url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^data:/i.test(url)) return url;
+    return photoPrimaryUrl(photo && photo.fileId);
   }
 
   /* ───────────── 동영상 (10초 · 25MB 이하 그대로) ───────────── */
@@ -1963,7 +2051,14 @@ var PP = (function () {
       html += '<div class="entry-photos ' + cls + '">';
       photos.slice(0, 6).forEach(function (photo, index) {
         var more = (index === 5 && photos.length > 6) ? ' data-more="+' + (photos.length - 6) + '"' : '';
-        html += '<div class="' + (more ? 'more' : '') + '"' + more + '>' + photoImgHtml(photo) + '</div>';
+        /* 사진은 눌러서 크게(라이트박스), 영상은 기존 재생 모달로 */
+        if (isVideoPhoto(photo)) {
+          html += '<div class="' + (more ? 'more' : '') + '"' + more + '>' + videoThumbHtml(photo) + '</div>';
+        } else {
+          html += '<button type="button" class="photo-open' + (more ? ' more' : '') + '"' + more +
+            ' onclick="PP.openLightboxById(\'' + escapeHtml(entry.id) + '\',' + index + ')"' +
+            ' aria-label="사진 크게 보기">' + photoImgHtml(photo) + '</button>';
+        }
       });
       html += '</div>';
     }
@@ -1984,7 +2079,7 @@ var PP = (function () {
     if (isVideoPhoto(photo)) return videoThumbHtml(photo);
     var fileId = escapeHtml(photo.fileId);
     var cached = photoCache[photo.fileId];
-    var src = escapeHtml(cached || photoPrimaryUrl(photo.fileId));
+    var src = escapeHtml(cached || photoViewUrl(photo));
     var step = cached ? 2 : 0;
     return '<img src="' + src + '" alt="뽀송이 사진" loading="lazy" decoding="async" ' +
       'data-file-id="' + fileId + '" data-step="' + step + '" onerror="PP.photoFallback(this)">';
@@ -2592,6 +2687,177 @@ var PP = (function () {
     img.classList.remove('broken');
   }
 
+  /* ───────────── 사진 크게 보기 (라이트박스 · v12) ─────────────
+     일기 카드의 사진을 누르면 잘리지 않는 원본 비율(object-fit: contain)로 크게 연다.
+     그 일기의 사진(영상 제외)만 모아 좌우 버튼·모바일 스와이프로 넘기고,
+     ✕ · 바깥 누름 · ESC 로 닫는다. 영상은 기존 재생 모달(videoModal) 그대로. */
+  var LIGHTBOX_SWIPE_MIN = 40;
+  var lightboxTouch = { x: 0, y: 0, active: false };
+
+  /* 그 일기에서 크게 볼 사진만 (영상은 재생 모달이 맡는다) */
+  function lightboxPhotosOf(entry) {
+    var out = [];
+    ((entry && entry.photos) || []).forEach(function (photo) {
+      if (photo && !isVideoPhoto(photo)) out.push(photo);
+    });
+    return out;
+  }
+
+  function lightboxImageUrl(photo) {
+    if (!photo) return '';
+    if (photoCache[photo.fileId]) return photoCache[photo.fileId];
+    var url = String(photo.url || '');
+    if (url && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url) && !/^data:/i.test(url)) return url;
+    return photoLargeUrl(photo.fileId);
+  }
+
+  function renderLightbox() {
+    var box = state.lightbox || { photos: [], index: 0 };
+    var photos = box.photos || [];
+    var photo = photos[box.index] || null;
+    var total = photos.length;
+
+    var img = $('photoModalImg');
+    if (img) {
+      var cached = photo ? photoCache[photo.fileId] : '';
+      var src = photo ? (cached || lightboxImageUrl(photo)) : '';
+      if (typeof img.setAttribute === 'function') {
+        if (src) img.setAttribute('src', src); else img.removeAttribute('src');
+        img.setAttribute('data-file-id', photo ? String(photo.fileId || '') : '');
+        img.setAttribute('data-step', cached ? '2' : '0');
+      } else {
+        img.src = src;
+      }
+      if (img.classList) img.classList.remove('broken');
+    }
+
+    var counter = $('photoCounter');
+    if (counter) counter.textContent = total ? ((box.index + 1) + ' / ' + total) : '';
+
+    var prev = $('photoPrev');
+    var hasPrev = !!total && box.index > 0;
+    if (prev) {
+      prev.disabled = !hasPrev;
+      if (prev.setAttribute) prev.setAttribute('aria-disabled', hasPrev ? 'false' : 'true');
+    }
+    var next = $('photoNext');
+    var hasNext = !!total && box.index < total - 1;
+    if (next) {
+      next.disabled = !hasNext;
+      if (next.setAttribute) next.setAttribute('aria-disabled', hasNext ? 'false' : 'true');
+    }
+    return total;
+  }
+
+  /* 사진 목록(영상은 걸러 낸다)과 위치를 받아 연다 — 위치는 범위 안으로 맞춘다 */
+  function openLightbox(list, index) {
+    var photos = [];
+    (list || []).forEach(function (photo) {
+      if (photo && !isVideoPhoto(photo)) photos.push(photo);
+    });
+    if (!photos.length) return false;
+    var at = Math.round(Number(index));
+    if (!isFinite(at)) at = 0;
+    if (at < 0) at = 0;
+    if (at > photos.length - 1) at = photos.length - 1;
+    state.lightbox = { photos: photos, index: at };
+    var modal = $('photoModal');
+    if (modal) modal.hidden = false;
+    renderLightbox();
+    return true;
+  }
+
+  /* 카드에서 누른 사진 — 일기 id 와 그 일기 photos 안에서의 위치 */
+  function openLightboxById(entryId, photoIndex) {
+    var id = String(entryId == null ? '' : entryId);
+    var entry = null;
+    state.entries.forEach(function (e) { if (e.id === id) entry = e; });
+    if (!entry) return false;
+    var list = entry.photos || [];
+    var target = list[Number(photoIndex)];
+    if (!target || isVideoPhoto(target)) return false;
+    var gallery = lightboxPhotosOf(entry);
+    var at = -1;
+    for (var i = 0; i < gallery.length; i++) {
+      if (gallery[i] === target) { at = i; break; }
+    }
+    if (at < 0) return false;
+    return openLightbox(gallery, at);
+  }
+
+  /* −1 이면 이전, +1 이면 다음 — 끝에서는 더 넘어가지 않는다 */
+  function lightboxStep(delta) {
+    var box = state.lightbox;
+    if (!box || !box.photos || !box.photos.length) return false;
+    var to = box.index + (Number(delta) < 0 ? -1 : 1);
+    if (to < 0 || to > box.photos.length - 1) return false;
+    box.index = to;
+    renderLightbox();
+    return true;
+  }
+
+  function lightboxPrev() { return lightboxStep(-1); }
+  function lightboxNext() { return lightboxStep(1); }
+
+  function closeLightbox() {
+    var modal = $('photoModal');
+    if (modal) modal.hidden = true;
+    state.lightbox = { photos: [], index: 0 };
+    var counter = $('photoCounter');
+    if (counter) counter.textContent = '';
+    return true;
+  }
+
+  function lightboxOpen() {
+    var box = state.lightbox;
+    return !!(box && box.photos && box.photos.length);
+  }
+
+  /* 모달 바깥(어두운 배경)을 누르면 닫기 */
+  function lightboxBackdrop(event) {
+    var modal = $('photoModal');
+    if (!modal || !event) return;
+    if (event.target === modal) closeLightbox();
+  }
+
+  /* ESC 로 닫기, ← → 로 넘기기 (라이트박스가 열려 있을 때) */
+  function lightboxKey(event) {
+    if (!event) return false;
+    var key = String(event.key || '');
+    if (key === 'Escape' || key === 'Esc') {
+      if (lightboxOpen()) { closeLightbox(); return true; }
+      var video = $('videoModal');
+      var videoBody = $('videoModalBody');
+      if (video && video.hidden === false && videoBody && videoBody.innerHTML) { closeVideo(); return true; }
+      return false;
+    }
+    if (!lightboxOpen()) return false;
+    if (key === 'ArrowLeft') return lightboxPrev();
+    if (key === 'ArrowRight') return lightboxNext();
+    return false;
+  }
+
+  /* 모바일 좌우 스와이프 — 왼쪽으로 밀면 다음, 오른쪽으로 밀면 이전 */
+  function lightboxTouchStart(event) {
+    var touch = (event && event.touches && event.touches[0]) || null;
+    lightboxTouch.active = !!touch;
+    lightboxTouch.x = touch ? (Number(touch.clientX) || 0) : 0;
+    lightboxTouch.y = touch ? (Number(touch.clientY) || 0) : 0;
+  }
+
+  function lightboxTouchEnd(event) {
+    if (!lightboxTouch.active) return false;
+    lightboxTouch.active = false;
+    var touch = (event && event.changedTouches && event.changedTouches[0]) ||
+      (event && event.touches && event.touches[0]) || null;
+    if (!touch) return false;
+    var dx = (Number(touch.clientX) || 0) - lightboxTouch.x;
+    var dy = (Number(touch.clientY) || 0) - lightboxTouch.y;
+    if (Math.abs(dx) < LIGHTBOX_SWIPE_MIN) return false;
+    if (Math.abs(dx) <= Math.abs(dy)) return false;
+    return lightboxStep(dx < 0 ? 1 : -1);
+  }
+
   function puppySvg() {
     return '<svg aria-hidden="true"><use href="#bichon"></use></svg>';
   }
@@ -2771,9 +3037,51 @@ var PP = (function () {
     var hint = $('photoHint');
     if (hint) {
       hint.textContent = state.photos.length
-        ? state.photos.length + '개 골랐어요 · 최대 ' + MAX_PHOTOS + '개'
+        ? state.photos.length + '개 골랐어요' + (state.photos.length > 1 ? ' · ◀ ▶ 로 보이는 순서를 바꿔요' : '') +
+          ' · 최대 ' + MAX_PHOTOS + '개'
         : '사진은 폰에 맞게 줄여서, 영상은 10초·25MB 이하 그대로 드라이브 ‘뽀송이 일기 사진’ 폴더에 보관해요.';
     }
+  }
+
+  /* ───────────── 첨부 순서 바꾸기 (v12) ─────────────
+     state.photos 배열에서 바로 옆 칸과 자리를 맞바꾼다. 업로드 작업은 인덱스가 아니라
+     사진 객체를 붙들고 있어서, 올리는 중에 순서를 바꿔도 그대로 이어지고
+     저장할 때는 바뀐 배열 순서대로 시트에 들어간다. */
+  function movePhoto(index, delta) {
+    if (!canMovePhoto(index, delta)) return false;
+    var list = state.photos || [];
+    var from = Math.round(Number(index));
+    var to = from + (Number(delta) > 0 ? 1 : -1);
+    var moved = list[from];
+    list[from] = list[to];
+    list[to] = moved;
+    renderPhotoEditor();
+    return true;
+  }
+
+  /* 그 자리에서 앞뒤로 옮길 수 있는지 (첫 칸의 ◀, 마지막 칸의 ▶ 는 막는다) */
+  function canMovePhoto(index, delta) {
+    var list = state.photos || [];
+    var from = Math.round(Number(index));
+    var step = Number(delta);
+    if (!isFinite(from) || from < 0 || from >= list.length) return false;
+    if (!isFinite(step) || !step) return false;
+    var to = from + (step > 0 ? 1 : -1);
+    return to >= 0 && to < list.length;
+  }
+
+  /* 칸 아래 양끝의 ◀ ▶ — 첫 칸은 ◀, 마지막 칸은 ▶ 를 흐리게 둔다 */
+  function photoMoveHtml(index) {
+    var prevOk = canMovePhoto(index, -1);
+    var nextOk = canMovePhoto(index, 1);
+    return '<div class="photo-move">' +
+      '<button type="button" class="photo-arrow" onclick="PP.movePhoto(' + index + ',-1)" ' +
+        'aria-label="앞으로 옮기기" title="앞으로 옮기기" aria-disabled="' + (prevOk ? 'false' : 'true') + '"' +
+        (prevOk ? '' : ' disabled') + '>◀</button>' +
+      '<button type="button" class="photo-arrow" onclick="PP.movePhoto(' + index + ',1)" ' +
+        'aria-label="뒤로 옮기기" title="뒤로 옮기기" aria-disabled="' + (nextOk ? 'false' : 'true') + '"' +
+        (nextOk ? '' : ' disabled') + '>▶</button>' +
+      '</div>';
   }
 
   /* 업로드 상태 표시 — 올리는 중 · 기다리는 중 · 실패하면 재시도 (v10) */
@@ -2791,22 +3099,23 @@ var PP = (function () {
   function photoCellHtml(photo, index) {
     var remove = '<button type="button" class="photo-remove" onclick="PP.removePhoto(' + index + ')" aria-label="사진 빼기">✕</button>';
     var badge = photoUploadBadge(photo, index);
+    var move = photoMoveHtml(index);
     if (isVideoPhoto(photo)) {
       if (photo.fileId) {
         return '<div class="photo-cell video-cell">' +
           '<img src="' + escapeHtml(photo.thumb || photoThumbUrl(photo.fileId)) + '" alt="고른 영상" ' +
           'data-file-id="' + escapeHtml(photo.fileId) + '" onerror="PP.videoThumbFallback(this)">' +
-          '<span class="play-badge" aria-hidden="true">▶</span>' + remove + '</div>';
+          '<span class="play-badge" aria-hidden="true">▶</span>' + remove + move + '</div>';
       }
       return '<div class="photo-cell video-cell">' +
         '<div class="video-pending"><span class="play-badge" aria-hidden="true">▶</span>' +
-        '<b>' + escapeHtml(videoSecondsLabel(photo.duration)) + '</b></div>' + remove + badge + '</div>';
+        '<b>' + escapeHtml(videoSecondsLabel(photo.duration)) + '</b></div>' + remove + move + badge + '</div>';
     }
-    var src = photo.dataUrl || photoCache[photo.fileId] || photo.url || photoPrimaryUrl(photo.fileId);
+    var src = photo.dataUrl || photoCache[photo.fileId] || photoViewUrl(photo);
     return '<div class="photo-cell">' +
       '<img src="' + escapeHtml(src) + '" alt="고른 사진" ' +
       'data-file-id="' + escapeHtml(photo.fileId || '') + '" onerror="PP.photoFallback(this)">' +
-      remove + badge + '</div>';
+      remove + move + badge + '</div>';
   }
 
   function estimateBytes(dataUrl) {
@@ -3483,6 +3792,11 @@ var PP = (function () {
     var verEl = $('appVersion');
     if (verEl) verEl.textContent = APP_VERSION;
 
+    /* ESC·← → — 사진 크게 보기 닫기/넘기기, 영상 모달 닫기 (v12) */
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('keydown', lightboxKey);
+    }
+
     if (state.demo) {
       state.entries = demoEntries();
       state.names = DEFAULT_NAMES.slice();
@@ -3549,8 +3863,8 @@ var PP = (function () {
     var yesterday = shiftDay(today, -1);
     var twoDays = shiftDay(today, -3);
     return sortEntries([
-      e('demo1', today, '엄마', '아침에 뽀송이랑 동네 한 바퀴. 낙엽 밟는 소리에 꼬리를 계속 흔들었다.', '닭가슴살 100g, 고구마 반 개', '집 앞 산책로', '오늘은 유난히 폭신했다.', today + 'T20:10:00', '뽀송이랑 아침 산책, 낙엽 밟으며 꼬리 흔든 하루', '☀️ 맑음', [DEMO_VIDEO_PHOTO]),
-      e('demo2', yesterday, '아빠', '주말이라 늦잠. 뽀송이가 세 번이나 얼굴을 핥아서 일어났다.', '아침은 토스트, 뽀송이는 사료', '근처 애견 카페 "멍멍"', '사장님이 간식을 두 번 줬다.', yesterday + 'T09:40:00', '뽀송이한테 얼굴 핥여서 일어난 늦잠 아침', '🌧️ 비'),
+      e('demo1', today, '엄마', '아침에 뽀송이랑 동네 한 바퀴. 낙엽 밟는 소리에 꼬리를 계속 흔들었다.', '닭가슴살 100g, 고구마 반 개', '집 앞 산책로', '오늘은 유난히 폭신했다.', today + 'T20:10:00', '뽀송이랑 아침 산책, 낙엽 밟으며 꼬리 흔든 하루', '☀️ 맑음', [DEMO_VIDEO_PHOTO, demoPhoto(1), demoPhoto(2)]),
+      e('demo2', yesterday, '아빠', '주말이라 늦잠. 뽀송이가 세 번이나 얼굴을 핥아서 일어났다.', '아침은 토스트, 뽀송이는 사료', '근처 애견 카페 "멍멍"', '사장님이 간식을 두 번 줬다.', yesterday + 'T09:40:00', '뽀송이한테 얼굴 핥여서 일어난 늦잠 아침', '🌧️ 비', [demoPhoto(3), demoPhoto(2), demoPhoto(1)]),
       e('demo3', twoDays, '엄마', '미용하고 왔다. 공처럼 동글동글해짐.', '연어구이', '미용실', '냄새 맡느라 정신없었음.', twoDays + 'T18:05:00', '미용하고 공처럼 동글동글해진 날', '')
     ]);
   }
@@ -3696,6 +4010,10 @@ var PP = (function () {
     pickAuthorIndex: pickAuthorIndex,
     addPhotos: addPhotos,
     removePhoto: removePhoto,
+    /* 첨부 순서 바꾸기 (v12) */
+    movePhoto: movePhoto,
+    canMovePhoto: canMovePhoto,
+    photoMoveHtml: photoMoveHtml,
     retryUpload: retryUpload,
     preuploadPhoto: preuploadPhoto,
     uploadAllPhotos: uploadAllPhotos,
@@ -3720,6 +4038,23 @@ var PP = (function () {
     exportData: exportData,
     /* 사진 */
     photoFallback: photoFallback,
+    photoViewUrl: photoViewUrl,
+    photoLargeUrl: photoLargeUrl,
+    entryPhotoGallery: lightboxPhotosOf,
+    /* 사진 크게 보기 · 라이트박스 (v12) */
+    openLightbox: openLightbox,
+    openLightboxById: openLightboxById,
+    renderLightbox: renderLightbox,
+    closeLightbox: closeLightbox,
+    lightboxOpen: lightboxOpen,
+    lightboxPrev: lightboxPrev,
+    lightboxNext: lightboxNext,
+    lightboxStep: lightboxStep,
+    lightboxBackdrop: lightboxBackdrop,
+    lightboxKey: lightboxKey,
+    lightboxTouchStart: lightboxTouchStart,
+    lightboxTouchEnd: lightboxTouchEnd,
+    LIGHTBOX_SWIPE_MIN: LIGHTBOX_SWIPE_MIN,
     callServer: callServer,
     syncAll: syncAll,
     authErrorMessage: authErrorMessage,
